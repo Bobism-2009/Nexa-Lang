@@ -8445,6 +8445,10 @@ private:
             {"lamp",        "gfx3d.lamp([x, y, z, reach, r, g, b])",                  "nnnnnnn"},
             {"glint",       "gfx3d.glint([level])",                                   "n"},
             {"bloom",       "gfx3d.bloom([level])",                                   "n"},
+            {"rays",        "gfx3d.rays([level])",                                    "n"},
+            {"exposure",    "gfx3d.exposure(level)",                                  "n"},
+            {"grade",       "gfx3d.grade([saturation, warmth])",                      "nn"},
+            {"vignette",    "gfx3d.vignette([level])",                                "n"},
             {"capsule",     "gfx3d.capsule(x1, y1, z1, x2, y2, z2, radius, r, g, b)", "nnnnnnnnnn"},
             {"cylinder",    "gfx3d.cylinder(x1, y1, z1, x2, y2, z2, radius, r, g, b)","nnnnnnnnnn"},
             {"cone",        "gfx3d.cone(x1, y1, z1, x2, y2, z2, radius, r, g, b)",    "nnnnnnnnnn"},
@@ -14589,6 +14593,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (fn == "lamp" && e.children.empty()) return "__nexa_gfx3d_lamp_off()";
                 if (fn == "glint" && !e.children.empty()) return "__nexa_gfx3d_glint_set(" + args + ")";
                 if (fn == "bloom" && !e.children.empty()) return "__nexa_gfx3d_bloom_set(" + args + ")";
+                if (fn == "rays" && !e.children.empty()) return "__nexa_gfx3d_rays_set(" + args + ")";
+                if (fn == "vignette" && !e.children.empty()) return "__nexa_gfx3d_vignette_set(" + args + ")";
+                if (fn == "grade" && e.children.empty()) return "__nexa_gfx3d_grade_off()";
                 if (fn == "mirror" && e.children.empty()) return "__nexa_gfx3d_mirror_end()";
                 if (fn == "vsync" && e.children.empty()) return "__nexa_gfx3d_vsync_get()";
                 // Sound goes to the shared mixer, so these are the only gfx3d
@@ -15710,6 +15717,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             cppUsage.gfx3dGlint = true;
         } else if (fn == "bloom") {
             cppUsage.gfx3dBloom = true;
+        } else if (fn == "rays") {
+            cppUsage.gfx3dRays = true;
+        } else if (fn == "exposure" || fn == "grade" || fn == "vignette") {
+            cppUsage.gfx3dGrade = true;
         } else if (fn == "renderer") {
             cppUsage.gfx3dRendererAsked = true;
             // SPIR-V is only for a name written as Vulkan in the source.

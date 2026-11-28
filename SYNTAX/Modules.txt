@@ -1494,6 +1494,50 @@ ARGUMENT TYPES
                                    0 turns it off and answers 0. A program
                                    that never calls either form carries none
                                    of this
+  gfx3d.rays()                   - shafts of light. Whatever is bright -- the
+                                   sky through a window, a sunlit wall -- is
+                                   streamed out toward where the sun sits on
+                                   screen, in the sun's colour, so light seems
+                                   to pour in through an opening. The sun is
+                                   gfx3d.light's direction. The shafts fade as
+                                   the sun turns out of view and are gone with
+                                   it behind the camera. The call answers 1
+  gfx3d.rays(level)              - how strong the shafts are, from 0 to 255. 0
+                                   turns them off and answers 0
+  gfx3d.exposure(level)          - how exposed the finished frame is. 100 is as
+                                   drawn. Above it the frame brightens and its
+                                   highlights roll off softly into white rather
+                                   than flattening -- an overexposed photograph
+                                   of a sunny room. Below it the frame darkens.
+                                   0 to 400; answers the level
+  gfx3d.grade(saturation, warmth)
+                                 - the colour of the finished frame. saturation
+                                   100 is as drawn, 0 is grey, 200 is twice as
+                                   strong; warmth 0 is as drawn, up to 100 is
+                                   toward amber and down to -100 toward blue.
+                                   Both numbers or neither. Answers 1
+  gfx3d.grade()                  - back to 100, 0, and answer 0
+  gfx3d.vignette() / vignette(level)
+                                 - darker toward the corners, from 0 to 255;
+                                   leaving the number off is 160. 0 turns it
+                                   off and answers 0
+  These four work on the frame already drawn, after the glow and before
+  anything drawn over the scene as text or overlay, so the glow is exposed
+  and coloured with the rest. Like the glow they are the default OpenGL
+  window's: a Vulkan or 3.3 window, and a browser build, are shown as drawn.
+  The shafts are one slice and exposure, grade and vignette another; a
+  program that calls none of them carries none of it. A sunlit room, the
+  way Examples/sunlit_hall_demo.nxa builds one:
+    gfx3d.light(0.18, 0.55, -1.0, 255, 226, 170);   the sun, behind the window
+    gfx3d.fog(214, 186, 140, 8.0, 80.0);            warm haze
+    gfx3d.bloom(200);                                the window blows out
+    gfx3d.rays(220);                                 and pours in
+    gfx3d.exposure(135);
+    gfx3d.grade(70, 45);                             washed out and warm
+    gfx3d.vignette(150);
+  and gfx3d.shadow() for the window bars on the floor. Whatever should glow
+  and stream has to be drawn near white -- a sky panel at gfx3d.ambient(255)
+  is unshaded and stays that bright.
   The light is in WORLD space, so a shape turned by gfx3d.rotate turns into
   and out of it rather than carrying its own lighting around with it. The
   sun is one light, and it is directional. A lamp is extra light at a place,

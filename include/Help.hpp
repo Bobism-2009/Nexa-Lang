@@ -664,6 +664,10 @@ no array of pixels to read back.
                                               0..255; leaving the number off is full on
             gfx3d.bloom([level])              a soft glow around bright pixels
                                               0..255; leaving the number off is full on
+            gfx3d.rays([level])               shafts of light streaming from the sun
+            gfx3d.exposure(level)             100 is as drawn; more washes highlights out
+            gfx3d.grade(saturation, warmth)   100, 0 is as drawn; gfx3d.grade() resets
+            gfx3d.vignette([level])           darker toward the corners, 0..255
   place     gfx3d.translate(x, y, z)   moves what is drawn next
             gfx3d.rotate(rx, ry, rz)   degrees, right-hand rule, X then Y then Z
             gfx3d.scale(s)             uniform
@@ -734,6 +738,11 @@ light, and one that never asks for a glint carries none of that highlight.
 gfx3d.bloom() lets those bright pixels bleed a wide, soft glow across
 the surfaces around them. A dim surface is left as it is. A program that never asks
 for the glow carries none of it.
+gfx3d.rays() streams shafts of the sun's colour out of whatever is bright
+toward the sun's place on screen -- a window, the sky -- and fades them as
+the sun turns out of view. exposure, grade and vignette then expose and
+colour the whole frame. Like the glow, none of them reach a Vulkan or 3.3
+window, and a program that never calls them carries none of it.
 
 Models are Wavefront .obj, read here rather than linked: v, vn and f, with
 everything else skipped. A model is centred and divided by its longest side as

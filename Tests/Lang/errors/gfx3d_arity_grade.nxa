@@ -1,0 +1,6 @@
+// Both numbers or neither: a saturation without a warmth is a half-written grade.
+#include <std/gfx3d>
+
+fn main() {
+    gfx3d.grade(80);
+}

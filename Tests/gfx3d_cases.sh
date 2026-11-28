@@ -153,6 +153,13 @@ expect_emit "glint"       '__nexa_gfx3d_glint\(\)'                       '    le
 expect_emit "glint level" '__nexa_gfx3d_glint_set\(40\)'                 '    gfx3d.glint(40);'
 expect_emit "bloom"       '__nexa_gfx3d_bloom\(\)'                       '    let b = gfx3d.bloom();'
 expect_emit "bloom level" '__nexa_gfx3d_bloom_set\(40\)'                 '    gfx3d.bloom(40);'
+expect_emit "rays"        '__nexa_gfx3d_rays\(\)'                        '    let r = gfx3d.rays();'
+expect_emit "rays level"  '__nexa_gfx3d_rays_set\(90\)'                  '    gfx3d.rays(90);'
+expect_emit "exposure"    '__nexa_gfx3d_exposure\(140\)'                 '    gfx3d.exposure(140);'
+expect_emit "grade"       '__nexa_gfx3d_grade\(70, 40\)'                 '    gfx3d.grade(70, 40);'
+expect_emit "grade off"   '__nexa_gfx3d_grade_off\(\)'                   '    let g = gfx3d.grade();'
+expect_emit "vignette"    '__nexa_gfx3d_vignette\(\)'                    '    let v = gfx3d.vignette();'
+expect_emit "vignette level" '__nexa_gfx3d_vignette_set\(120\)'          '    gfx3d.vignette(120);'
 expect_emit "key"         '__nexa_gfx3d_key\("w"\)'                     '    let k = gfx3d.key("w");'
 expect_emit "pressed"     '__nexa_gfx3d_pressed\("space"\)'             '    let k = gfx3d.pressed("space");'
 expect_emit "released"    '__nexa_gfx3d_released\("space"\)'            '    let k = gfx3d.released("space");'
@@ -580,6 +587,37 @@ else
     echo "FAIL bloom slicing: NexaC could not transpile"
     fails=$((fails + 1))
 fi
+
+# The look of the finished frame is two slices. A bloom on its own carries
+# neither; the shafts carry no grade; a grade carries no shafts.
+look_case() {
+    label=$1; body=$2; want=$3; lack=$4
+    printf '#include <std/gfx3d>
+fn main() {
+%s
+    gfx3d.open("t", 320, 240);
+}
+' "$body" > "$WORK/look.nxa"
+    if ! "$NEXAC" "$WORK/look.nxa" --source "$WORK/look.cpp" > /dev/null 2>&1; then
+        echo "FAIL look slicing $label: NexaC could not transpile"
+        fails=$((fails + 1))
+        return
+    fi
+    for sym in $want; do
+        if ! grep -q "$sym" "$WORK/look.cpp"; then
+            echo "FAIL look slicing $label: no $sym in a program that asks"
+            fails=$((fails + 1))
+        fi
+    done
+    if [ -n "$lack" ] && grep -qE "$lack" "$WORK/look.cpp"; then
+        echo "FAIL look slicing $label: carries /$lack/ it never asked for"
+        fails=$((fails + 1))
+    fi
+}
+look_case "bloom only" '    gfx3d.bloom();' '__nexa_g3_bloom_present' '__nexa_g3_look_present|uSun|uGrade'
+look_case "rays only" '    gfx3d.rays();' '__nexa_g3_look_present uSun __nexa_gfx3d_rays_set' 'uGrade|__nexa_gfx3d_exposure|nexaShoulder'
+look_case "grade only" '    gfx3d.exposure(130);' '__nexa_g3_look_present uGrade nexaShoulder __nexa_gfx3d_vignette_set' 'uSun|__nexa_gfx3d_rays|__nexa_g3_bloom'
+look_case "all four" '    gfx3d.bloom(); gfx3d.rays(); gfx3d.exposure(130); gfx3d.grade(80, 20); gfx3d.vignette(100);' '__nexa_g3_bloom_present __nexa_g3_look_present uSun uGrade' ''
 
 # The parser, over files written for it. Needs a C++ compiler but no display:
 # loading a model opens no window, deliberately, so that a program can have its

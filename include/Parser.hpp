@@ -7366,6 +7366,10 @@ private:
         else if (method == "lamp") { argc = 0; argcMax = 7; }
         else if (method == "glint") { argc = 0; argcMax = 1; }
         else if (method == "bloom") { argc = 0; argcMax = 1; }
+        else if (method == "rays") { argc = 0; argcMax = 1; }
+        else if (method == "exposure") argc = 1;
+        else if (method == "grade") { argc = 0; argcMax = 2; }
+        else if (method == "vignette") { argc = 0; argcMax = 1; }
         // Sound. The same names and the same arities as std/gfx, down to which
         // argument may be left off, because it is the same mixer underneath --
         // see soundStackCpp in GfxRuntime.hpp. A program that knows gfx.play
@@ -7418,6 +7422,7 @@ private:
                 " (use open, close, poll, closed, present, width, height, clear, camera,"
                 " perspective, tri, cube, box, sphere, capsule, cylinder, cone,"
                 " line3, grid, translate, rotate, scale, reset, light, ambient, fog, mirror, shadow, lamp, glint, bloom,"
+                " rays, exposure, grade, vignette,"
                 " maxfps, vsync, renderer, antialias, backend, key, pressed,"
                 " released, typed, wheel, wheel_x, mouse, mouse_x, mouse_y,"
                 " pads, pad, pad_pressed, pad_axis, rumble,"
@@ -7459,6 +7464,9 @@ private:
             // Where it sits, how far it reaches, and a colour or none of one.
             // Anything else is a half-written lamp.
             arityOk = (got == 0 || got == 4 || got == 7);
+        } else if (method == "grade") {
+            // Both numbers or neither: one is a half-written grade.
+            arityOk = (got == 0 || got == 2);
         } else if (argcMax >= 0) {
             arityOk = (got >= argc && got <= argcMax);
         } else {
@@ -7493,6 +7501,10 @@ private:
             else if (method == "lamp") sig = "gfx3d.lamp(x, y, z, reach) or gfx3d.lamp(x, y, z, reach, r, g, b) or gfx3d.lamp()";
             else if (method == "glint") sig = "gfx3d.glint() or gfx3d.glint(level)";
             else if (method == "bloom") sig = "gfx3d.bloom() or gfx3d.bloom(level)";
+            else if (method == "rays") sig = "gfx3d.rays() or gfx3d.rays(level)";
+            else if (method == "exposure") sig = "gfx3d.exposure(level)";
+            else if (method == "grade") sig = "gfx3d.grade(saturation, warmth) or gfx3d.grade()";
+            else if (method == "vignette") sig = "gfx3d.vignette() or gfx3d.vignette(level)";
             else if (method == "tri") sig = "gfx3d.tri(x1, y1, z1, x2, y2, z2, x3, y3, z3, r, g, b)";
             else if (method == "maxfps") sig = "gfx3d.maxfps(fps)";
             else if (method == "vsync") sig = "gfx3d.vsync() or gfx3d.vsync(on)";

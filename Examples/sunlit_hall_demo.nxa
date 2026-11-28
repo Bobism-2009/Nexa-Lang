@@ -1,0 +1,117 @@
+// std/gfx3d: a stone hall with the sun pouring in through a tall window.
+//
+//   build: NexaC Examples/sunlit_hall_demo.nxa -o sunlit_hall && ./sunlit_hall
+//   drive: left/right look around, up/down move, 1 shafts, 2 grade, 3 glow,
+//          escape quits
+//
+// Everything bright here is the sky behind the window and the floor the sun
+// lands on. gfx3d.bloom spreads a glow from them, gfx3d.rays streams shafts
+// of the sun's colour out of them toward the sun, and gfx3d.exposure and
+// gfx3d.grade wash the frame out warm, the way an overexposed photograph of
+// a sunlit room looks. gfx3d.shadow puts the window bars and the stair on
+// the floor. Each of those is the legacy OpenGL window's, the default one.
+#include <std/gfx3d>
+#include <std/io>
+#include <std/math>
+
+fn stone(x: float, y: float, z: float, w: float, h: float, d: float, shade: int): int {
+    gfx3d.box(x, y, z, w, h, d, 150 + shade, 128 + shade, 96 + shade);
+    return 0;
+}
+
+// What casts: the back wall around the window and its bars, the pillars,
+// and the stair up the right-hand side.
+fn hall(): int {
+    // Back wall at z = -10, a window 3 wide and 7 tall cut out of it.
+    stone(-6.0, 6.0, -10.0, 9.0, 12.0, 1.0, 0);
+    stone(6.0, 6.0, -10.0, 9.0, 12.0, 1.0, 0);
+    stone(0.0, 1.25, -10.0, 3.0, 2.5, 1.0, 4);
+    stone(0.0, 11.25, -10.0, 3.0, 1.5, 1.0, 4);
+    for (i in 0..4) {
+        gfx3d.box(-1.1 + i * 0.73, 6.0, -10.0, 0.12, 7.0, 0.3, 70, 60, 50);
+    }
+    gfx3d.box(0.0, 6.0, -10.0, 3.0, 0.12, 0.3, 70, 60, 50);
+    // Pillars down the left.
+    for (i in 0..3) {
+        gfx3d.cylinder(-4.5, 0.0, -7.0 + i * 4.0, -4.5, 12.0, -7.0 + i * 4.0, 0.7, 160, 138, 104);
+    }
+    // A stair climbing toward the window along the right wall.
+    for (i in 0..10) {
+        stone(4.2, 0.25 + i * 0.5, 3.0 - i * 1.1, 3.0, 0.5 + i * 1.0, 1.1, 10);
+    }
+    return 0;
+}
+
+fn main() {
+    if (gfx3d.open("Nexa sunlit hall", 960, 640) != 1) {
+        io.println("no 3D window: this platform has no backend yet");
+        return;
+    }
+    gfx3d.perspective(62.0, 0.1, 120.0);
+    gfx3d.maxfps(60);
+    // The sun is behind the window and high, so it shines in and down.
+    gfx3d.light(0.18, 0.55, -1.0, 255, 226, 170);
+    gfx3d.ambient(60);
+    gfx3d.fog(214, 186, 140, 8.0, 80.0);
+    gfx3d.bloom(200);
+    gfx3d.rays(220);
+    gfx3d.exposure(135);
+    gfx3d.grade(70, 45);
+    gfx3d.vignette(150);
+    io.println("left/right look, up/down move, 1 shafts, 2 grade, 3 glow, escape quits");
+
+    let yaw = 0.0;
+    let z = 9.0;
+    let shafts = 1;
+    let graded = 1;
+    let glow = 1;
+
+    while (gfx3d.closed() != 1) {
+        gfx3d.poll();
+        if (gfx3d.key("left"))  { yaw = yaw - 0.015; }
+        if (gfx3d.key("right")) { yaw = yaw + 0.015; }
+        if (gfx3d.key("up"))    { z = z - 0.08; }
+        if (gfx3d.key("down"))  { z = z + 0.08; }
+        if (z < -6.0) { z = -6.0; }
+        if (z > 12.0) { z = 12.0; }
+        if (gfx3d.pressed("1")) { shafts = 1 - shafts; gfx3d.rays(shafts * 220); }
+        if (gfx3d.pressed("2")) {
+            graded = 1 - graded;
+            if (graded == 1) {
+                gfx3d.exposure(135);
+                gfx3d.grade(70, 45);
+                gfx3d.vignette(150);
+            } else {
+                gfx3d.exposure(100);
+                gfx3d.grade();
+                gfx3d.vignette(0);
+            }
+        }
+        if (gfx3d.pressed("3")) { glow = 1 - glow; gfx3d.bloom(glow * 200); }
+        if (gfx3d.pressed("escape")) { gfx3d.close(); }
+
+        gfx3d.camera(-0.5, 2.4, z, -0.5 + math.sin(yaw) * 10.0, 4.6, z - math.cos(yaw) * 10.0);
+
+        gfx3d.shadow();
+        gfx3d.clear(0, 0, 0);
+        hall();
+        gfx3d.shadow();
+
+        // The sky outside, far brighter than anything in the room.
+        gfx3d.clear(250, 238, 214);
+        // Unshaded: ambient 255 is every face its own flat colour.
+        gfx3d.ambient(255);
+        gfx3d.box(0.0, 6.0, -16.0, 30.0, 30.0, 0.5, 255, 250, 236);
+        gfx3d.ambient(60);
+        // Floor and ceiling, then the hall.
+        stone(0.0, -0.25, -1.0, 16.0, 0.5, 26.0, 6);
+        stone(0.0, 12.25, -1.0, 16.0, 0.5, 26.0, -20);
+        stone(-7.75, 6.0, -1.0, 0.5, 12.0, 26.0, -8);
+        stone(7.75, 6.0, -1.0, 0.5, 12.0, 26.0, -8);
+        hall();
+
+        gfx3d.present();
+    }
+
+    gfx3d.close();
+}

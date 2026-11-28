@@ -252,6 +252,9 @@ static void __nexa_g3_bloom_present(void) {
     __nexa_gl.BindTexture(NEXA_GL_TEXTURE_2D, __nexa_g3_bloom_a);
     copysub(NEXA_GL_TEXTURE_2D, 0, 0, 0, 0, 0, qw, qh);
     blur(__nexa_g3_bloom_a, __nexa_g3_bloom_b, qw, qh, 2.0f);
+    // Each blur's taps are its spread apart, so a wide one alone leaves
+    // steps between them; a narrower pass after it fills those in.
+    blur(__nexa_g3_bloom_a, __nexa_g3_bloom_b, qw, qh, 1.0f);
 
     __nexa_gl.Viewport(0, 0, ew, eh);
     if (act) act(0x84C0u);
@@ -263,6 +266,8 @@ static void __nexa_g3_bloom_present(void) {
     copysub(NEXA_GL_TEXTURE_2D, 0, 0, 0, 0, 0, ew, eh);
     blur(__nexa_g3_bloom_c, __nexa_g3_bloom_d, ew, eh, 4.0f);
     blur(__nexa_g3_bloom_c, __nexa_g3_bloom_d, ew, eh, 4.0f);
+    blur(__nexa_g3_bloom_c, __nexa_g3_bloom_d, ew, eh, 2.0f);
+    blur(__nexa_g3_bloom_c, __nexa_g3_bloom_d, ew, eh, 1.0f);
 
     __nexa_gl.Viewport(0, 0, qw, qh);
     if (act) act(0x84C0u);

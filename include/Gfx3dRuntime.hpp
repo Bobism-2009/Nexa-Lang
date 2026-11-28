@@ -84,10 +84,14 @@ inline void gfx3dApplyGlint(std::string& s);
 // gfx3d.bloom. A soft glow around bright pixels, once the picture is drawn.
 // Off unless asked for.
 inline void gfx3dApplyBloom(std::string& s);
+// gfx3d.rays, exposure, grade and vignette: shafts from the sun and how the
+// finished frame is exposed and coloured. Two slices, each off unless asked.
+inline void gfx3dApplyLook(std::string& s, bool rays, bool grade);
 inline std::string gfx3dModelCpp();
 inline std::string gfx3dEllipsoidCpp();
 
-inline std::string gfx3dRuntimeCpp(bool pad, bool shader, bool aa, bool fog, bool mirror, bool shadow, bool lamp, bool glint, bool bloom) {
+inline std::string gfx3dRuntimeCpp(bool pad, bool shader, bool aa, bool fog, bool mirror, bool shadow, bool lamp, bool glint, bool bloom,
+                                   bool rays = false, bool grade = false) {
     std::string s = R"NEXA_GFX3D(
 // ---------------------------------------------------------------------------
 // std/gfx3d runtime
@@ -639,6 +643,7 @@ static double __nexa_g3_now_ms(void) {
     if (lamp) gfx3dApplyLamp(s);
     if (glint) gfx3dApplyGlint(s);
     if (bloom) gfx3dApplyBloom(s);
+    gfx3dApplyLook(s, rays, grade);
     return s;
 }
 
@@ -1114,6 +1119,7 @@ static void __nexa_g3_platform_camera(void) {
 #include "gfx3d_lamp.inc"
 #include "gfx3d_glint.inc"
 #include "gfx3d_bloom.inc"
+#include "gfx3d_look.inc"
 
 inline void gfx3dApplyMirror(std::string& s) {
     auto put = [&](const std::string& from, const std::string& to) {
