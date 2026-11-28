@@ -38,7 +38,9 @@ inline void gfx3dApplyShadow(std::string& s) {
         "    \"uniform float uShadowLine;\\n\"\n"
         "    \"uniform sampler2D uShadowTex;\\n\"\n"
         "    \"uniform float uShadowSx;\\n\"\n"
-        "    \"uniform float uShadowSy;\\n\"\n");
+        "    \"uniform float uShadowSy;\\n\"\n"
+        "    \"uniform float uShadowTx;\\n\"\n"
+        "    \"uniform float uShadowTy;\\n\"\n");
     // The light's picture stores the near side. A face pointing away from
     // the light is already dark from the shading, so only a face the light
     // shines on is compared. WebGL 1 needs the derivative extension.
@@ -75,19 +77,43 @@ inline void gfx3dApplyShadow(std::string& s) {
             "    \"      if (uShadowLine > 0.5) {\\n\"\n"
             "    \"        if (diff > -0.006) discard;\\n\"\n"
             "    \"      } else {\\n\"\n"
-            "    \"        float occ = 0.0;\\n\"\n"
-            "    \"        float cnt = 0.0;\\n\"\n"
-            "    \"        for (int j = -2; j <= 2; j++) {\\n\"\n"
-            "    \"          for (int i = -2; i <= 2; i++) {\\n\"\n"
-            "    \"            vec2 q = uv + dx * float(i) + dy * float(j);\\n\"\n"
-            "    \"            if (q.x > 0.0 && q.x < uShadowSx && q.y > 0.0 && q.y < uShadowSy) {\\n\"\n"
-            "    \"              e = " + tex + "(uShadowTex, q).rgb;\\n\"\n"
-            "    \"              occ += (sz - bias - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\\n\"\n"
-            "    \"              cnt += 1.0;\\n\"\n"
+            "    \"        float w = 0.0;\\n\"\n"
+            "    \"        vec2 tx = vec2(uShadowTx, uShadowTy);\\n\"\n"
+            "    \"        float ref = sz - bias;\\n\"\n"
+            "    \"        for (int j = -1; j <= 1; j++) {\\n\"\n"
+            "    \"          for (int i = -1; i <= 1; i++) {\\n\"\n"
+            "    \"            vec2 st = (uv + vec2(float(i), float(j)) * tx * 1.5) / tx - 0.5;\\n\"\n"
+            "    \"            vec2 b0 = floor(st);\\n\"\n"
+            "    \"            vec2 f = st - b0;\\n\"\n"
+            "    \"            vec2 q = (b0 + 0.5) * tx;\\n\"\n"
+            "    \"            vec2 qs00 = q + vec2(0.0, 0.0);\\n\"\n"
+            "    \"            float s00 = 0.0;\\n\"\n"
+            "    \"            if (qs00.x > 0.0 && qs00.x < uShadowSx && qs00.y > 0.0 && qs00.y < uShadowSy) {\\n\"\n"
+            "    \"              e = " + tex + "(uShadowTex, qs00).rgb;\\n\"\n"
+            "    \"              s00 = (ref - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\\n\"\n"
             "    \"            }\\n\"\n"
+            "    \"            vec2 qs10 = q + vec2(tx.x, 0.0);\\n\"\n"
+            "    \"            float s10 = 0.0;\\n\"\n"
+            "    \"            if (qs10.x > 0.0 && qs10.x < uShadowSx && qs10.y > 0.0 && qs10.y < uShadowSy) {\\n\"\n"
+            "    \"              e = " + tex + "(uShadowTex, qs10).rgb;\\n\"\n"
+            "    \"              s10 = (ref - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\\n\"\n"
+            "    \"            }\\n\"\n"
+            "    \"            vec2 qs01 = q + vec2(0.0, tx.y);\\n\"\n"
+            "    \"            float s01 = 0.0;\\n\"\n"
+            "    \"            if (qs01.x > 0.0 && qs01.x < uShadowSx && qs01.y > 0.0 && qs01.y < uShadowSy) {\\n\"\n"
+            "    \"              e = " + tex + "(uShadowTex, qs01).rgb;\\n\"\n"
+            "    \"              s01 = (ref - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\\n\"\n"
+            "    \"            }\\n\"\n"
+            "    \"            vec2 qs11 = q + tx;\\n\"\n"
+            "    \"            float s11 = 0.0;\\n\"\n"
+            "    \"            if (qs11.x > 0.0 && qs11.x < uShadowSx && qs11.y > 0.0 && qs11.y < uShadowSy) {\\n\"\n"
+            "    \"              e = " + tex + "(uShadowTex, qs11).rgb;\\n\"\n"
+            "    \"              s11 = (ref - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\\n\"\n"
+            "    \"            }\\n\"\n"
+            "    \"            w += mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);\\n\"\n"
             "    \"          }\\n\"\n"
             "    \"        }\\n\"\n"
-            "    \"        float w = cnt > 0.0 ? occ / cnt : 0.0;\\n\"\n"
+            "    \"        w /= 9.0;\\n\"\n"
             "    \"        c *= mix(1.0, 0.42, w);\\n\"\n"
             "    \"      }\\n\"\n"
             "    \"    }\\n\"\n"
@@ -124,6 +150,8 @@ inline void gfx3dApplyShadow(std::string& s) {
         "static int __nexa_g3_shadow_tried = 0;\n"
         "static int __nexa_g3_shadow_u_vp = -1, __nexa_g3_shadow_u_tex = -1;\n"
         "static int __nexa_g3_shadow_u_sx = -1, __nexa_g3_shadow_u_sy = -1, __nexa_g3_shadow_u_line = -1;\n"
+        "static int __nexa_g3_shadow_u_texel = -1, __nexa_g3_shadow_u_texon = -1;\n"
+        "static void __nexa_g3_shadow_texon(int on);\n"
         "static int __nexa_g3_shadow_u_to = -1;\n"
         "static int __nexa_g3_shadow_bound = 0;\n"
         "static void __nexa_g3_shadow_look(void);\n"
@@ -172,6 +200,9 @@ inline void gfx3dApplyShadow(std::string& s) {
         "    __nexa_g3_shadow_bind();\n");
     // The sphere's own normals, so the shadow follows the smooth shade
     // instead of cutting off on each flat triangle. Lines have none.
+    put("    const int cut = tex && __nexa_g3_texs[(size_t)__nexa_g3_tex_cur].cutout && __nexa_gl.AlphaFunc;\n",
+        "    const int cut = tex && __nexa_g3_texs[(size_t)__nexa_g3_tex_cur].cutout && __nexa_gl.AlphaFunc;\n"
+        "    __nexa_g3_shadow_texon(tex ? 1 : 0);\n");
     put("    __nexa_gl.ColorPointer(3, NEXA_GL_FLOAT, 0, col);\n",
         "    __nexa_gl.ColorPointer(3, NEXA_GL_FLOAT, 0, col);\n"
         "    __nexa_g3_shadow_normals(m.nrm.empty() ? nullptr : m.nrm.data());\n");
@@ -193,11 +224,13 @@ inline void gfx3dApplyShadow(std::string& s) {
     put("static __nexa_GLint __nexa_g33_u_mvp = -1;\n",
         "static __nexa_GLint __nexa_g33_u_mvp = -1;\n"
         "static __nexa_GLint __nexa_g33_u_shadowVP = -1, __nexa_g33_u_shadowOn = -1, __nexa_g33_u_shadowLine = -1;\n"
-        "static __nexa_GLint __nexa_g33_u_shadowTex = -1, __nexa_g33_u_shadowSx = -1, __nexa_g33_u_shadowSy = -1;\n");
+        "static __nexa_GLint __nexa_g33_u_shadowTex = -1, __nexa_g33_u_shadowSx = -1, __nexa_g33_u_shadowSy = -1;\n"
+        "static __nexa_GLint __nexa_g33_u_shadowTx = -1, __nexa_g33_u_shadowTy = -1;\n");
     put("static __nexa_GLint  __nexa_g3_u_mvp = -1;\n",
         "static __nexa_GLint  __nexa_g3_u_mvp = -1;\n"
         "static __nexa_GLint  __nexa_g3_u_shadowVP = -1, __nexa_g3_u_shadowOn = -1, __nexa_g3_u_shadowLine = -1;\n"
-        "static __nexa_GLint  __nexa_g3_u_shadowTex = -1, __nexa_g3_u_shadowSx = -1, __nexa_g3_u_shadowSy = -1;\n");
+        "static __nexa_GLint  __nexa_g3_u_shadowTex = -1, __nexa_g3_u_shadowSx = -1, __nexa_g3_u_shadowSy = -1;\n"
+        "static __nexa_GLint  __nexa_g3_u_shadowTx = -1, __nexa_g3_u_shadowTy = -1;\n");
     put("    __nexa_g33_u_mvp = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uMVP\");\n",
         "    __nexa_g33_u_mvp = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uMVP\");\n"
         "    __nexa_g33_u_shadowVP = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowVP\");\n"
@@ -205,7 +238,9 @@ inline void gfx3dApplyShadow(std::string& s) {
         "    __nexa_g33_u_shadowLine = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowLine\");\n"
         "    __nexa_g33_u_shadowTex = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowTex\");\n"
         "    __nexa_g33_u_shadowSx = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowSx\");\n"
-        "    __nexa_g33_u_shadowSy = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowSy\");\n");
+        "    __nexa_g33_u_shadowSy = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowSy\");\n"
+        "    __nexa_g33_u_shadowTx = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowTx\");\n"
+        "    __nexa_g33_u_shadowTy = __nexa_g33.GetUniformLocation(__nexa_g33_prog, \"uShadowTy\");\n");
     put("    __nexa_g3_u_mvp = glGetUniformLocation(__nexa_g3_prog, \"uMVP\");\n",
         "    __nexa_g3_u_mvp = glGetUniformLocation(__nexa_g3_prog, \"uMVP\");\n"
         "    __nexa_g3_u_shadowVP = glGetUniformLocation(__nexa_g3_prog, \"uShadowVP\");\n"
@@ -213,7 +248,9 @@ inline void gfx3dApplyShadow(std::string& s) {
         "    __nexa_g3_u_shadowLine = glGetUniformLocation(__nexa_g3_prog, \"uShadowLine\");\n"
         "    __nexa_g3_u_shadowTex = glGetUniformLocation(__nexa_g3_prog, \"uShadowTex\");\n"
         "    __nexa_g3_u_shadowSx = glGetUniformLocation(__nexa_g3_prog, \"uShadowSx\");\n"
-        "    __nexa_g3_u_shadowSy = glGetUniformLocation(__nexa_g3_prog, \"uShadowSy\");\n");
+        "    __nexa_g3_u_shadowSy = glGetUniformLocation(__nexa_g3_prog, \"uShadowSy\");\n"
+        "    __nexa_g3_u_shadowTx = glGetUniformLocation(__nexa_g3_prog, \"uShadowTx\");\n"
+        "    __nexa_g3_u_shadowTy = glGetUniformLocation(__nexa_g3_prog, \"uShadowTy\");\n");
     put("    if (utex >= 0) __nexa_g33.Uniform1i(utex, 0);\n",
         "    if (utex >= 0) __nexa_g33.Uniform1i(utex, 0);\n"
         "    if (__nexa_g33_u_shadowTex >= 0) __nexa_g33.Uniform1i(__nexa_g33_u_shadowTex, 1);\n");
@@ -749,6 +786,8 @@ static void __nexa_g3_shadow_use(void) {
         glUniformMatrix4fv(__nexa_g3_u_shadowVP, 1, 0, __nexa_g3_shadow_lp);
         if (__nexa_g3_u_shadowSx >= 0) glUniform1f(__nexa_g3_u_shadowSx, __nexa_g3_shadow_sx);
         if (__nexa_g3_u_shadowSy >= 0) glUniform1f(__nexa_g3_u_shadowSy, __nexa_g3_shadow_sy);
+        if (__nexa_g3_u_shadowTx >= 0 && __nexa_g3_shadow_tw > 0) glUniform1f(__nexa_g3_u_shadowTx, 1.0f / (float)__nexa_g3_shadow_tw);
+        if (__nexa_g3_u_shadowTy >= 0 && __nexa_g3_shadow_th > 0) glUniform1f(__nexa_g3_u_shadowTy, 1.0f / (float)__nexa_g3_shadow_th);
         if (__nexa_g3_u_shadowLine >= 0) glUniform1f(__nexa_g3_u_shadowLine, __nexa_g3_shadow_lines ? 1.0f : 0.0f);
         glActiveTexture(0x84C1u);
         glBindTexture(NEXA_GL_TEXTURE_2D, __nexa_g3_shadow_tex);
@@ -770,6 +809,8 @@ static void __nexa_g3_shadow_use33(void) {
         __nexa_g33.UniformMatrix4fv(__nexa_g33_u_shadowVP, 1, 0, __nexa_g3_shadow_lp);
         if (__nexa_g33_u_shadowSx >= 0) __nexa_g33.Uniform1f(__nexa_g33_u_shadowSx, __nexa_g3_shadow_sx);
         if (__nexa_g33_u_shadowSy >= 0) __nexa_g33.Uniform1f(__nexa_g33_u_shadowSy, __nexa_g3_shadow_sy);
+        if (__nexa_g33_u_shadowTx >= 0 && __nexa_g3_shadow_tw > 0) __nexa_g33.Uniform1f(__nexa_g33_u_shadowTx, 1.0f / (float)__nexa_g3_shadow_tw);
+        if (__nexa_g33_u_shadowTy >= 0 && __nexa_g3_shadow_th > 0) __nexa_g33.Uniform1f(__nexa_g33_u_shadowTy, 1.0f / (float)__nexa_g3_shadow_th);
         if (__nexa_g33_u_shadowLine >= 0) __nexa_g33.Uniform1f(__nexa_g33_u_shadowLine, __nexa_g3_shadow_lines ? 1.0f : 0.0f);
         typedef void (NEXA_GLAPI *Act)(unsigned int);
         static Act act = nullptr;
@@ -869,23 +910,55 @@ static void __nexa_g3_shadow_make(void) {
         "uniform mat4 uLightVP;\n"
         "uniform vec3 uToLight;\n"
         "varying vec4 vLight;\n"
-        "varying vec3 vCol;\n"
+        "varying vec3 vColIn;\n"
+        "varying vec2 vUv;\n"
         "varying float vFace;\n"
         "void main() {\n"
         "  gl_Position = ftransform();\n"
         "  vLight = uLightVP * gl_Vertex;\n"
-        "  vCol = gl_Color.rgb;\n"
+        "  vColIn = gl_Color.rgb;\n"
+        "  vUv = gl_MultiTexCoord0.xy;\n"
         "  vFace = dot(gl_NormalMatrix * gl_Normal, uToLight);\n"
         "}\n";
+    // Whether the light's picture sees something nearer than `ref` at q, and
+    // the four texels around a point compared and blended by where it falls
+    // between them: a shadow's edge moves smoothly across a texel instead of
+    // in whole-texel steps. Nine of those, a texel and a half apart, make the
+    // soft rim. A shape wearing a texture takes it here too, so it is shaded
+    // and shadowed like any other.
     const char* rfs =
         "#version 120\n"
         "uniform sampler2D uShadow;\n"
+        "uniform sampler2D uTex;\n"
+        "uniform float uTexOn;\n"
+        "uniform vec2 uTexel;\n"
         "uniform float uSx;\n"
         "uniform float uSy;\n"
         "uniform float uLine;\n"
         "varying vec4 vLight;\n"
-        "varying vec3 vCol;\n"
+        "varying vec3 vColIn;\n"
+        "varying vec2 vUv;\n"
         "varying float vFace;\n"
+        "vec4 nexaTex() { return uTexOn > 0.5 ? texture2D(uTex, vUv) : vec4(1.0); }\n"
+        // The lit colour times the texture, under the name the lamp and the
+        // glint write their own lines against.
+        "#define vCol (vColIn * nexaTex().rgb)\n"
+        "float nexaSeen(vec2 q, float ref) {\n"
+        "  if (q.x <= 0.0 || q.x >= uSx || q.y <= 0.0 || q.y >= uSy) return 0.0;\n"
+        "  vec3 e = texture2D(uShadow, q).rgb;\n"
+        "  return (ref - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\n"
+        "}\n"
+        "float nexaPcf(vec2 uv, float ref) {\n"
+        "  vec2 st = uv / uTexel - 0.5;\n"
+        "  vec2 b = floor(st);\n"
+        "  vec2 f = st - b;\n"
+        "  vec2 c = (b + 0.5) * uTexel;\n"
+        "  float s00 = nexaSeen(c, ref);\n"
+        "  float s10 = nexaSeen(c + vec2(uTexel.x, 0.0), ref);\n"
+        "  float s01 = nexaSeen(c + vec2(0.0, uTexel.y), ref);\n"
+        "  float s11 = nexaSeen(c + uTexel, ref);\n"
+        "  return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);\n"
+        "}\n"
         "void main() {\n"
         "  vec3 c = vCol;\n"
         "  if (vLight.w > 0.0) {\n"
@@ -897,27 +970,19 @@ static void __nexa_g3_shadow_make(void) {
         "    float bias = 0.005 + slope;\n"
         "    if (bias > 0.012) bias = 0.012;\n"
         "    vec2 uv = vec2(su, sv);\n"
-        "    vec2 dx = dFdx(uv);\n"
-        "    vec2 dy = dFdy(uv);\n"
         "    if ((vFace > 0.0 || uLine > 0.5) && su > 0.0 && su < uSx && sv > 0.0 && sv < uSy) {\n"
         "      vec3 e = texture2D(uShadow, uv).rgb;\n"
         "      float diff = sz - bias - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0));\n"
         "      if (uLine > 0.5) {\n"
         "        if (diff > -0.006) discard;\n"
         "      } else {\n"
-        "        float occ = 0.0;\n"
-        "        float cnt = 0.0;\n"
-        "        for (int j = -2; j <= 2; j++) {\n"
-        "          for (int i = -2; i <= 2; i++) {\n"
-        "            vec2 q = uv + dx * float(i) + dy * float(j);\n"
-        "            if (q.x > 0.0 && q.x < uSx && q.y > 0.0 && q.y < uSy) {\n"
-        "              e = texture2D(uShadow, q).rgb;\n"
-        "              occ += (sz - bias - dot(e, vec3(1.0, 1.0/255.0, 1.0/65025.0)) > 0.008) ? 1.0 : 0.0;\n"
-        "              cnt += 1.0;\n"
-        "            }\n"
+        "        float w = 0.0;\n"
+        "        for (int j = -1; j <= 1; j++) {\n"
+        "          for (int i = -1; i <= 1; i++) {\n"
+        "            w += nexaPcf(uv + vec2(float(i), float(j)) * uTexel * 1.5, sz - bias);\n"
         "          }\n"
         "        }\n"
-        "        float w = cnt > 0.0 ? occ / cnt : 0.0;\n"
+        "        w /= 9.0;\n"
         "        float face = vFace * 5.0;\n"
         "        if (face < 0.0) face = 0.0;\n"
         "        if (face > 1.0) face = 1.0;\n"
@@ -926,6 +991,8 @@ static void __nexa_g3_shadow_make(void) {
         "    }\n"
         "  }\n"
         "  gl_FragColor = vec4(c, 1.0);\n"
+        // The texture's alpha, for the cut-out test the draw switches on.
+        "  gl_FragColor.a = nexaTex().a;\n"
         "}\n";
     __nexa_g3_shadow_cast = linkp(stage(NEXA_GL_VERTEX_SHADER, cvs), stage(NEXA_GL_FRAGMENT_SHADER, cfs));
     __nexa_g3_shadow_recv = linkp(stage(NEXA_GL_VERTEX_SHADER, rvs), stage(NEXA_GL_FRAGMENT_SHADER, rfs));
@@ -936,6 +1003,10 @@ static void __nexa_g3_shadow_make(void) {
         __nexa_g3_shadow_u_sy = loc(__nexa_g3_shadow_recv, "uSy");
         __nexa_g3_shadow_u_line = loc(__nexa_g3_shadow_recv, "uLine");
         __nexa_g3_shadow_u_to = loc(__nexa_g3_shadow_recv, "uToLight");
+        __nexa_g3_shadow_u_texel = loc(__nexa_g3_shadow_recv, "uTexel");
+        __nexa_g3_shadow_u_texon = loc(__nexa_g3_shadow_recv, "uTexOn");
+        const int ut = loc(__nexa_g3_shadow_recv, "uTex");
+        if (use && u1i && ut >= 0) { use(__nexa_g3_shadow_recv); u1i(ut, 0); use(0); }
         if (use && u1i && __nexa_g3_shadow_u_tex >= 0) {
             use(__nexa_g3_shadow_recv);
             u1i(__nexa_g3_shadow_u_tex, 1);
@@ -992,7 +1063,7 @@ static void __nexa_g3_shadow_bind(void) {
         __nexa_g3_shadow_bound = 1;
         return;
     }
-    if (__nexa_g3_shadow_have && __nexa_g3_shadow_recv && !__nexa_g3_tex_cur /*NEXA_MIRROR_BIND*/) {
+    if (__nexa_g3_shadow_have && __nexa_g3_shadow_recv /*NEXA_MIRROR_BIND*/) {
         use(__nexa_g3_shadow_recv);
         __nexa_g3_shadow_bound = 1;
         if (mat && __nexa_g3_shadow_u_vp >= 0)
@@ -1000,6 +1071,15 @@ static void __nexa_g3_shadow_bind(void) {
         if (u1f && __nexa_g3_shadow_u_sx >= 0) u1f(__nexa_g3_shadow_u_sx, __nexa_g3_shadow_sx);
         if (u1f && __nexa_g3_shadow_u_sy >= 0) u1f(__nexa_g3_shadow_u_sy, __nexa_g3_shadow_sy);
         if (u1f && __nexa_g3_shadow_u_line >= 0) u1f(__nexa_g3_shadow_u_line, __nexa_g3_shadow_lines ? 1.0f : 0.0f);
+        if (u1f && __nexa_g3_shadow_u_texon >= 0) u1f(__nexa_g3_shadow_u_texon, 0.0f);
+        {
+            typedef void (NEXA_GLAPI *U2f)(int, float, float);
+            static U2f u2f = nullptr;
+            static int got2 = 0;
+            if (!got2) { u2f = (U2f)__nexa_g3_glproc("glUniform2f"); got2 = 1; }
+            if (u2f && __nexa_g3_shadow_u_texel >= 0 && __nexa_g3_shadow_tw > 0 && __nexa_g3_shadow_th > 0)
+                u2f(__nexa_g3_shadow_u_texel, 1.0f / (float)__nexa_g3_shadow_tw, 1.0f / (float)__nexa_g3_shadow_th);
+        }
         if (u3f && __nexa_g3_shadow_u_to >= 0) {
             const float* V = __nexa_g3.view;
             u3f(__nexa_g3_shadow_u_to,
@@ -1015,6 +1095,20 @@ static void __nexa_g3_shadow_bind(void) {
         return;
     }
     if (__nexa_g3_shadow_bound) { use(0); __nexa_g3_shadow_bound = 0; }
+#endif
+}
+
+// The draw knows whether it bound a texture; the receiver is told here.
+static void __nexa_g3_shadow_texon(int on) {
+#if !defined(NEXA_WASM)
+    if (!__nexa_g3_shadow_bound || __nexa_g3_shadow_on || __nexa_g3_shadow_u_texon < 0) return;
+    typedef void (NEXA_GLAPI *U1f)(int, float);
+    static U1f u1f = nullptr;
+    static int got = 0;
+    if (!got) { u1f = (U1f)__nexa_g3_glproc("glUniform1f"); got = 1; }
+    if (u1f) u1f(__nexa_g3_shadow_u_texon, on ? 1.0f : 0.0f);
+#else
+    (void)on;
 #endif
 }
 

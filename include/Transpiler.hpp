@@ -8469,7 +8469,7 @@ private:
             {"model_tris",  "gfx3d.model_tris(id)",                                   "n"},
             {"draw",        "gfx3d.draw(id, x, y, z, scale, r, g, b)",                "nnnnnnnn"},
             {"texture",     "gfx3d.texture(path)",                                    "t"},
-            {"use",         "gfx3d.use(texture)",                                     "n"},
+            {"use",         "gfx3d.use(texture[, size])",                             "nn"},
             {"shader",      "gfx3d.shader(vertex_path, fragment_path)",               "tt"},
             {"use_shader",  "gfx3d.use_shader(shader)",                               "n"},
             {"shader_set",  "gfx3d.shader_set(shader, name, value)",                  "ntn"},
@@ -14594,6 +14594,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (fn == "glint" && !e.children.empty()) return "__nexa_gfx3d_glint_set(" + args + ")";
                 if (fn == "bloom" && !e.children.empty()) return "__nexa_gfx3d_bloom_set(" + args + ")";
                 if (fn == "rays" && !e.children.empty()) return "__nexa_gfx3d_rays_set(" + args + ")";
+                if (fn == "use" && e.children.size() == 2) return "__nexa_gfx3d_use_tiled(" + args + ")";
                 if (fn == "vignette" && !e.children.empty()) return "__nexa_gfx3d_vignette_set(" + args + ")";
                 if (fn == "grade" && e.children.empty()) return "__nexa_gfx3d_grade_off()";
                 if (fn == "mirror" && e.children.empty()) return "__nexa_gfx3d_mirror_end()";
@@ -15695,6 +15696,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             // The image decoder, and on Windows and macOS the system codecs
             // behind it: a program that never loads a texture carries neither.
             cppUsage.gfx3dTexture = true;
+            if (fn == "use" && n.children.size() == 2) cppUsage.gfx3dTile = true;
         } else if (fn == "audio" || fn == "sample" || fn == "audio_queued" ||
             fn == "audio_flush") {
             cppUsage.gfx3dAudio = true;

@@ -87,11 +87,13 @@ inline void gfx3dApplyBloom(std::string& s);
 // gfx3d.rays, exposure, grade and vignette: shafts from the sun and how the
 // finished frame is exposed and coloured. Two slices, each off unless asked.
 inline void gfx3dApplyLook(std::string& s, bool rays, bool grade);
+// gfx3d.use(t, size): a texture repeated every size units. Off unless asked.
+inline void gfx3dApplyTile(std::string& s);
 inline std::string gfx3dModelCpp();
 inline std::string gfx3dEllipsoidCpp();
 
 inline std::string gfx3dRuntimeCpp(bool pad, bool shader, bool aa, bool fog, bool mirror, bool shadow, bool lamp, bool glint, bool bloom,
-                                   bool rays = false, bool grade = false) {
+                                   bool rays = false, bool grade = false, bool tile = false) {
     std::string s = R"NEXA_GFX3D(
 // ---------------------------------------------------------------------------
 // std/gfx3d runtime
@@ -638,6 +640,7 @@ static double __nexa_g3_now_ms(void) {
 #endif
 }
 )NEXA_GFX3D" + gfx3dPlatformCpp(shader, aa, fog) + gfx3dApiCpp(pad, aa, fog);
+    if (tile) gfx3dApplyTile(s);
     if (mirror) gfx3dApplyMirror(s);
     if (shadow) gfx3dApplyShadow(s);
     if (lamp) gfx3dApplyLamp(s);
@@ -1120,6 +1123,7 @@ static void __nexa_g3_platform_camera(void) {
 #include "gfx3d_glint.inc"
 #include "gfx3d_bloom.inc"
 #include "gfx3d_look.inc"
+#include "gfx3d_tile.inc"
 
 inline void gfx3dApplyMirror(std::string& s) {
     auto put = [&](const std::string& from, const std::string& to) {

@@ -618,6 +618,12 @@ look_case "bloom only" '    gfx3d.bloom();' '__nexa_g3_bloom_present' '__nexa_g3
 look_case "rays only" '    gfx3d.rays();' '__nexa_g3_look_present uSun __nexa_gfx3d_rays_set' 'uGrade|__nexa_gfx3d_exposure|nexaShoulder'
 look_case "grade only" '    gfx3d.exposure(130);' '__nexa_g3_look_present uGrade nexaShoulder __nexa_gfx3d_vignette_set' 'uSun|__nexa_gfx3d_rays|__nexa_g3_bloom'
 look_case "all four" '    gfx3d.bloom(); gfx3d.rays(); gfx3d.exposure(130); gfx3d.grade(80, 20); gfx3d.vignette(100);' '__nexa_g3_bloom_present __nexa_g3_look_present uSun uGrade' ''
+# A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
+# none of it, gfx3d.use(t, size) carries the scaling and the call.
+look_case "use plain" '    let t = gfx3d.texture("a.png");
+    gfx3d.use(t);' '__nexa_gfx3d_use(' '__nexa_g3_uv_for|__nexa_gfx3d_use_tiled'
+look_case "use tiled" '    let t = gfx3d.texture("a.png");
+    gfx3d.use(t, 2.0);' '__nexa_gfx3d_use_tiled( __nexa_g3_uv_for(m) __nexa_g3_uvmode' ''
 
 # The parser, over files written for it. Needs a C++ compiler but no display:
 # loading a model opens no window, deliberately, so that a program can have its

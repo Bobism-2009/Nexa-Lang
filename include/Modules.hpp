@@ -265,6 +265,8 @@ public:
         // that never calls them carries none of either.
         bool gfx3dRays = false;
         bool gfx3dGrade = false;
+        // gfx3d.use(t, size): textures that repeat by world size.
+        bool gfx3dTile = false;
         // gfx3d.ellipsoid. A squashed sphere, outside the main renderer so a
         // program that only draws round spheres does not carry it.
         bool gfx3dEllipsoid = false;
@@ -2464,7 +2466,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             // by gfx3d.poll in the same frame would leave pad_pressed with
             // nothing between the two samples to report.
             out += gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
-                                   usage.gfx3dRays, usage.gfx3dGrade);
+                                   usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile);
             if (usage.gfx3dEllipsoid) out += gfx3dEllipsoidCpp();
             // After the runtime, not before: the model block draws through
             // __nexa_g3_vert_n and the vertex batch, which are defined up there.

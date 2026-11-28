@@ -1853,6 +1853,22 @@ ARGUMENT TYPES
                                      draw        the model's vt coordinates
                                    gfx3d.tri, gfx3d.line3 and gfx3d.grid stay
                                    plain. A handle that names nothing is 0
+  gfx3d.use(t, size)             - the same, with the image repeated every
+                                   `size` world units instead of once per face:
+                                   a floor 16 wide at size 2 shows the image
+                                   eight times across, the way a floor of
+                                   stones shows its stones. Each shape repeats
+                                   it by its own size -- a box by the two sides
+                                   of each face, a sphere around its middle and
+                                   pole to pole, a cylinder, cone or capsule
+                                   around and along -- so a tall wall and a low
+                                   step in the same texture show stones of the
+                                   same size. A model keeps its file's
+                                   coordinates. gfx3d.use(t) and gfx3d.use(0)
+                                   go back to once a face. A program that never
+                                   passes a size carries none of this
+  A shape wearing a texture takes gfx3d.shadow's shadow like any other on
+  the OpenGL windows and in the browser.
   gfx3d.sound(path)              - load a WAV file; handle, or 0
   gfx3d.play(id[, volume])       - play a sound once; voice id, or 0
   gfx3d.loop(id[, volume])       - the same, but repeating until stopped; voice id, or 0

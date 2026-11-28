@@ -7383,7 +7383,8 @@ private:
         // Textures. gfx3d.texture loads one and hands back its handle;
         // gfx3d.use is state, like gfx3d.light: every solid shape after it
         // wears that texture, until gfx3d.use(0).
-        else if (method == "texture" || method == "use") argc = 1;
+        else if (method == "texture") argc = 1;
+        else if (method == "use") { argc = 1; argcMax = 2; }
         // Custom shaders. gfx3d.shader takes the two GLSL files, use_shader is
         // state like gfx3d.use, shader_set writes one number, shader_error says
         // why the last gfx3d.shader answered 0.
@@ -7522,7 +7523,7 @@ private:
             else if (method == "model_tris") sig = "gfx3d.model_tris(id)";
             else if (method == "draw") sig = "gfx3d.draw(id, x, y, z, scale, r, g, b)";
             else if (method == "texture") sig = "gfx3d.texture(path)";
-            else if (method == "use") sig = "gfx3d.use(texture)";
+            else if (method == "use") sig = "gfx3d.use(texture) or gfx3d.use(texture, size)";
             else if (method == "shader") sig = "gfx3d.shader(vertex_path, fragment_path)";
             else if (method == "use_shader") sig = "gfx3d.use_shader(shader)";
             else if (method == "shader_set") sig = "gfx3d.shader_set(shader, name, value)";

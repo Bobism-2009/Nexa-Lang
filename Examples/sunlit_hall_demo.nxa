@@ -1,64 +1,150 @@
 // std/gfx3d: a stone hall with the sun pouring in through a tall window.
 //
 //   build: NexaC Examples/sunlit_hall_demo.nxa -o sunlit_hall && ./sunlit_hall
-//   drive: left/right look around, up/down move, 1 shafts, 2 grade, 3 glow,
+//          (run from the repo root, or from Examples/, so it finds textures/)
+//   drive: left/right look around, up/down walk, 1 shafts, 2 grade, 3 glow,
 //          escape quits
 //
 // Everything bright here is the sky behind the window and the floor the sun
 // lands on. gfx3d.bloom spreads a glow from them, gfx3d.rays streams shafts
 // of the sun's colour out of them toward the sun, and gfx3d.exposure and
 // gfx3d.grade wash the frame out warm, the way an overexposed photograph of
-// a sunlit room looks. gfx3d.shadow puts the window bars and the stair on
-// the floor. Each of those is the legacy OpenGL window's, the default one.
+// a sunlit room looks. gfx3d.shadow puts the window bars, the pillars and the
+// stair on the floor, and gfx3d.antialias smooths every edge.
+//
+// The stone is Examples/textures/*.jpg (made by make_textures.py beside them),
+// worn with gfx3d.use(texture, size): the image repeats every `size` units,
+// so a wall shows blocks a stone's width across instead of one image
+// stretched over it.
 #include <std/gfx3d>
 #include <std/io>
 #include <std/math>
 
-fn stone(x: float, y: float, z: float, w: float, h: float, d: float, shade: int): int {
-    gfx3d.box(x, y, z, w, h, d, 150 + shade, 128 + shade, 96 + shade);
+// The textures folder, from the repo root or from Examples/.
+fn tex(name: string): int {
+    let t = gfx3d.texture("Examples/textures/" + name);
+    if (t == 0) { t = gfx3d.texture("textures/" + name); }
+    return t;
+}
+
+let WALL = 0;
+let FLOOR = 0;
+let PILLAR = 0;
+let STEP = 0;
+let CEIL = 0;
+let IRON = 0;
+
+fn stone(t: int, size: float, x: float, y: float, z: float, w: float, h: float, d: float): int {
+    gfx3d.use(t, size);
+    gfx3d.box(x, y, z, w, h, d, 255, 255, 255);
     return 0;
 }
 
-// What casts: the back wall around the window and its bars, the pillars,
-// and the stair up the right-hand side.
-fn hall(): int {
-    // Back wall at z = -10, a window 3 wide and 7 tall cut out of it.
-    stone(-6.0, 6.0, -10.0, 9.0, 12.0, 1.0, 0);
-    stone(6.0, 6.0, -10.0, 9.0, 12.0, 1.0, 0);
-    stone(0.0, 1.25, -10.0, 3.0, 2.5, 1.0, 4);
-    stone(0.0, 11.25, -10.0, 3.0, 1.5, 1.0, 4);
+// The back wall at z = -10: a window 3 wide and 7 tall, its reveal a metre
+// deep, a sill under it and iron bars across it.
+fn back_wall(): int {
+    stone(WALL, 4.0, -5.25, 6.0, -10.5, 7.5, 12.0, 2.0);
+    stone(WALL, 4.0, 5.25, 6.0, -10.5, 7.5, 12.0, 2.0);
+    stone(WALL, 4.0, 0.0, 1.25, -10.5, 3.0, 2.5, 2.0);
+    stone(WALL, 4.0, 0.0, 11.25, -10.5, 3.0, 1.5, 2.0);
+    stone(STEP, 1.0, 0.0, 2.6, -9.45, 3.4, 0.2, 0.5);
+    gfx3d.use(IRON, 1.0);
     for (i in 0..4) {
-        gfx3d.box(-1.1 + i * 0.73, 6.0, -10.0, 0.12, 7.0, 0.3, 70, 60, 50);
+        gfx3d.box(-1.1 + i * 0.73, 6.0, -10.6, 0.1, 7.0, 0.1, 255, 255, 255);
     }
-    gfx3d.box(0.0, 6.0, -10.0, 3.0, 0.12, 0.3, 70, 60, 50);
-    // Pillars down the left.
+    gfx3d.box(0.0, 6.2, -10.6, 3.0, 0.1, 0.1, 255, 255, 255);
+    return 0;
+}
+
+// Pillars down the left: a square plinth, the shaft, a capital.
+fn pillars(): int {
     for (i in 0..3) {
-        gfx3d.cylinder(-4.5, 0.0, -7.0 + i * 4.0, -4.5, 12.0, -7.0 + i * 4.0, 0.7, 160, 138, 104);
+        let z = -7.0 + i * 4.0;
+        stone(STEP, 1.0, -4.6, 0.35, z, 1.9, 0.7, 1.9);
+        gfx3d.use(PILLAR, 3.0);
+        gfx3d.cylinder(-4.6, 0.7, z, -4.6, 10.8, z, 0.7, 255, 255, 255);
+        stone(STEP, 1.0, -4.6, 11.1, z, 1.9, 0.6, 1.9);
     }
-    // A stair climbing toward the window along the right wall.
+    return 0;
+}
+
+// A flight up the right wall to a landing under the window, with a low wall
+// along its open side.
+fn stair(): int {
     for (i in 0..10) {
-        stone(4.2, 0.25 + i * 0.5, 3.0 - i * 1.1, 3.0, 0.5 + i * 1.0, 1.1, 10);
+        let top = 0.45 * (i + 1);
+        stone(STEP, 1.0, 5.2, top * 0.5, 3.0 - i * 0.9, 2.6, top, 0.9);
     }
+    stone(STEP, 1.0, 5.2, 2.25, -7.6, 2.6, 4.5, 3.4);
+    for (i in 0..10) {
+        let top = 0.45 * (i + 1) + 0.9;
+        stone(WALL, 4.0, 3.75, top * 0.5, 3.0 - i * 0.9, 0.3, top, 0.9);
+    }
+    return 0;
+}
+
+// A big stone urn in the near corner.
+fn urn(): int {
+    gfx3d.use(PILLAR, 1.0);
+    gfx3d.cylinder(-3.0, 0.0, 2.6, -3.0, 0.35, 2.6, 0.6, 230, 220, 205);
+    gfx3d.cone(-3.0, 0.35, 2.6, -3.0, 0.85, 2.6, 0.6, 230, 220, 205);
+    gfx3d.sphere(-3.0, 1.45, 2.6, 0.85, 230, 220, 205);
+    gfx3d.cylinder(-3.0, 2.05, 2.6, -3.0, 2.45, 2.6, 0.5, 230, 220, 205);
+    return 0;
+}
+
+fn hall(): int {
+    back_wall();
+    pillars();
+    stair();
+    urn();
+    // Beams across the ceiling.
+    for (i in 0..5) {
+        stone(STEP, 1.0, 0.0, 11.7, -8.0 + i * 4.0, 15.0, 0.6, 0.7);
+    }
+    return 0;
+}
+
+fn room(): int {
+    stone(FLOOR, 3.0, 0.0, -0.25, -1.0, 16.0, 0.5, 26.0);
+    stone(CEIL, 5.0, 0.0, 12.25, -1.0, 16.0, 0.5, 26.0);
+    stone(WALL, 4.0, -7.75, 6.0, -1.0, 0.5, 12.0, 26.0);
+    stone(WALL, 4.0, 7.75, 6.0, -1.0, 0.5, 12.0, 26.0);
+    // A plinth along the foot of each side wall, a cornice along the top.
+    stone(STEP, 1.0, -7.35, 0.3, -1.0, 0.4, 0.6, 26.0);
+    stone(STEP, 1.0, 7.35, 0.3, -1.0, 0.4, 0.6, 26.0);
+    stone(STEP, 1.0, -7.3, 11.8, -1.0, 0.5, 0.4, 26.0);
+    stone(STEP, 1.0, 7.3, 11.8, -1.0, 0.5, 0.4, 26.0);
     return 0;
 }
 
 fn main() {
+    // Before open: the window's pixel format is chosen then.
+    gfx3d.antialias(1);
     if (gfx3d.open("Nexa sunlit hall", 960, 640) != 1) {
         io.println("no 3D window: this platform has no backend yet");
         return;
     }
+    WALL = tex("stone_wall.jpg");
+    FLOOR = tex("stone_floor.jpg");
+    PILLAR = tex("stone_pillar.jpg");
+    STEP = tex("stone_step.jpg");
+    CEIL = tex("stone_ceiling.jpg");
+    IRON = tex("iron.jpg");
+    if (WALL == 0) { io.println("no textures: run from the repo root or from Examples/"); }
+
     gfx3d.perspective(62.0, 0.1, 120.0);
     gfx3d.maxfps(60);
     // The sun is behind the window and high, so it shines in and down.
     gfx3d.light(0.18, 0.55, -1.0, 255, 226, 170);
-    gfx3d.ambient(60);
+    gfx3d.ambient(78);
     gfx3d.fog(214, 186, 140, 8.0, 80.0);
     gfx3d.bloom(200);
     gfx3d.rays(220);
-    gfx3d.exposure(135);
-    gfx3d.grade(70, 45);
-    gfx3d.vignette(150);
-    io.println("left/right look, up/down move, 1 shafts, 2 grade, 3 glow, escape quits");
+    gfx3d.exposure(140);
+    gfx3d.grade(75, 40);
+    gfx3d.vignette(140);
+    io.println("left/right look, up/down walk, 1 shafts, 2 grade, 3 glow, escape quits");
 
     let yaw = 0.0;
     let z = 9.0;
@@ -78,9 +164,9 @@ fn main() {
         if (gfx3d.pressed("2")) {
             graded = 1 - graded;
             if (graded == 1) {
-                gfx3d.exposure(135);
-                gfx3d.grade(70, 45);
-                gfx3d.vignette(150);
+                gfx3d.exposure(140);
+                gfx3d.grade(75, 40);
+                gfx3d.vignette(140);
             } else {
                 gfx3d.exposure(100);
                 gfx3d.grade();
@@ -97,18 +183,16 @@ fn main() {
         hall();
         gfx3d.shadow();
 
-        // The sky outside, far brighter than anything in the room.
+        // The sky outside, far brighter than anything in the room, and
+        // unshaded: ambient 255 is every face its own flat colour.
         gfx3d.clear(250, 238, 214);
-        // Unshaded: ambient 255 is every face its own flat colour.
+        gfx3d.use(0);
         gfx3d.ambient(255);
         gfx3d.box(0.0, 6.0, -16.0, 30.0, 30.0, 0.5, 255, 250, 236);
-        gfx3d.ambient(60);
-        // Floor and ceiling, then the hall.
-        stone(0.0, -0.25, -1.0, 16.0, 0.5, 26.0, 6);
-        stone(0.0, 12.25, -1.0, 16.0, 0.5, 26.0, -20);
-        stone(-7.75, 6.0, -1.0, 0.5, 12.0, 26.0, -8);
-        stone(7.75, 6.0, -1.0, 0.5, 12.0, 26.0, -8);
+        gfx3d.ambient(78);
+        room();
         hall();
+        gfx3d.use(0);
 
         gfx3d.present();
     }
