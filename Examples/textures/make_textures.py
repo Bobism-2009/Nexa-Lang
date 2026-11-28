@@ -2,152 +2,232 @@
 
     python Examples/textures/make_textures.py
 
-Each stone_*.jpg comes with a stone_*_h.jpg beside it: its height, white the
-face of the stone and black the deepest mortar, for gfx3d.relief. Both are
-made from the same blocks, so a joint in the colour is a groove in the height.
+Each stone_*.jpg (1024 square) comes with a stone_*_h.jpg (512 square) beside
+it: its height, white the face of the stone and black the deepest mortar, for
+gfx3d.relief. Both are made from the same blocks, so a joint in the colour is
+a groove in the height.
 
 Every image tiles: the noise is periodic and the blocks wrap, so
 gfx3d.use(t, size) can repeat one across a wall without a seam. Seeded, so
 the same files come out each time. Needs numpy and Pillow.
 """
 import os
+import zlib
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-N = 512
+N = 1024          # the colour
+NH = 512          # the height
 
 
-def noise(n, cells, rng):
-    """Periodic value noise: a random lattice of cells x cells, smoothly
-    interpolated, wrapping at the edges."""
-    g = rng.random((cells, cells))
-    x = np.arange(n) * cells / n
-    i0 = np.floor(x).astype(int) % cells
-    i1 = (i0 + 1) % cells
-    f = x - np.floor(x)
-    f = f * f * (3 - 2 * f)
-    a = g[np.ix_(i0, i0)] * (1 - f)[None, :] + g[np.ix_(i0, i1)] * f[None, :]
-    b = g[np.ix_(i1, i0)] * (1 - f)[None, :] + g[np.ix_(i1, i1)] * f[None, :]
-    return a * (1 - f)[:, None] + b * f[:, None]
+# --- noise ---------------------------------------------------------------------
+#
+# Value noise on a periodic lattice, smoothed with the quintic fade so its
+# cells do not show, sampled at any coordinates in [0, 1): warping the
+# coordinates first is what turns blobs into stone-like grain and veins.
+
+def lattice(cells, rng):
+    return rng.random((cells, cells))
 
 
-def fractal(n, rng, base=4, octaves=6):
-    out = np.zeros((n, n))
+def sample(g, u, v):
+    cells = g.shape[0]
+    x, y = u * cells, v * cells
+    x0, y0 = np.floor(x), np.floor(y)
+    fx, fy = x - x0, y - y0
+    fx = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+    fy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+    i0 = x0.astype(int) % cells
+    j0 = y0.astype(int) % cells
+    i1, j1 = (i0 + 1) % cells, (j0 + 1) % cells
+    a = g[j0, i0] * (1 - fx) + g[j0, i1] * fx
+    b = g[j1, i0] * (1 - fx) + g[j1, i1] * fx
+    return a * (1 - fy) + b * fy
+
+
+def fbm(u, v, rng, base, octaves, gain=0.5):
+    out = np.zeros_like(u)
     amp, tot = 1.0, 0.0
     for o in range(octaves):
-        out += noise(n, base * 2 ** o, rng) * amp
+        out += sample(lattice(base * 2 ** o, rng), u, v) * amp
         tot += amp
-        amp *= 0.5
+        amp *= gain
     return out / tot
 
 
-def blocks(n, rows, widths, rng, mortar=0.012, stagger=True):
-    """Courses of blocks. Returns (id per pixel, distance to the nearest joint)."""
-    ids = np.zeros((n, n), dtype=int)
-    edge = np.ones((n, n))
-    yy, xx = np.mgrid[0:n, 0:n] / n
+def grid(n):
+    v, u = np.mgrid[0:n, 0:n] / n
+    return u, v
+
+
+# --- blocks --------------------------------------------------------------------
+
+def blocks(u, v, rows, widths, rng, stagger=True):
+    """Courses of blocks over the coordinates u, v. Returns (id per pixel, the
+    distance to the nearest joint, the height within its course 0..1)."""
+    ids = np.zeros(u.shape, dtype=int)
+    edge = np.ones(u.shape)
+    rise = np.zeros(u.shape)
     row_h = 1.0 / rows
     nid = 0
     for r in range(rows):
         y0 = r * row_h
-        # Block widths for this course, scaled to fill the row exactly.
         ws = []
         while sum(ws) < 1.0:
             ws.append(rng.uniform(*widths))
         ws = np.array(ws) / sum(ws)
         off = rng.uniform(0, 1) if stagger else 0.0
         starts = (np.cumsum(np.concatenate([[0], ws[:-1]])) + off) % 1.0
-        in_row = (yy >= y0) & (yy < y0 + row_h)
-        dy = np.minimum(yy - y0, y0 + row_h - yy)
+        in_row = (v >= y0) & (v < y0 + row_h)
+        dy = np.minimum(v - y0, y0 + row_h - v)
         for s, w in zip(starts, ws):
-            u = (xx - s) % 1.0
-            mask = in_row & (u < w)
+            t = (u - s) % 1.0
+            mask = in_row & (t < w)
             ids[mask] = nid
-            dx = np.minimum(u, w - u)
-            edge[mask] = np.minimum(dx, dy)[mask]
+            dx = np.minimum(t, w - t)
+            edge[mask] = np.minimum(dx * 1.0, dy)[mask]
+            rise[mask] = ((v - y0) / row_h)[mask]
             nid += 1
-    return ids, edge
+    return ids, edge, rise
 
 
-def shade_stone(ids, edge, rng, base, tint_var, n, mortar=0.007, rough=0.35, chip=0.5, spread=0.32):
-    k = ids.max() + 1
-    # Each block a little lighter or darker, and only a touch warmer or cooler.
-    lum = 1.0 - spread / 2 + rng.random(k) * spread
-    warm = (rng.random(k) - 0.5) * tint_var
-    tint = np.stack([1 + warm, 1 + warm * 0.3, 1 - warm], -1) * lum[:, None]
-    col = np.array(base, dtype=float)[None, None, :] * tint[ids]
-    # The face: broad clouding, grain, and pits.
-    cloud = fractal(n, rng, base=3, octaves=5)
-    grain = fractal(n, rng, base=24, octaves=4)
-    pits = fractal(n, rng, base=96, octaves=2)
-    col *= (0.78 + 0.34 * cloud)[..., None]
-    col *= (1 - rough * 0.35 + rough * 0.7 * grain)[..., None]
-    col *= (1 - 0.22 * np.clip((0.32 - pits) / 0.08, 0, 1))[..., None]
-    # Hairline cracks: where a ridge of noise is thin.
-    ridge = 1 - np.abs(2 * fractal(n, rng, base=3, octaves=3) - 1)
-    col *= (1 - 0.25 * np.clip((ridge - 0.985) / 0.012, 0, 1))[..., None]
-    # The joint wobbles; the stone darkens softly toward it, worn round. Less
-    # than a flat picture would need: the relief's light does the rest.
-    e = edge + (fractal(n, rng, base=20, octaves=3) - 0.5) * 0.008 * (1 + chip)
-    bevel = np.clip(e / 0.03, 0, 1) ** 0.6
-    col *= (0.84 + 0.16 * bevel)[..., None]
-    # Mortar: lighter and greyer than the stone, grainy.
-    mort = np.array(base, dtype=float) * 0.78
-    mort = mort * 0.6 + mort.mean() * 0.4
-    mort = mort[None, None, :] * (0.85 + 0.3 * grain)[..., None]
-    t = np.clip((e - mortar) / 0.004, 0, 1)[..., None]
-    col = mort * (1 - t) + col * t
-    # The height: each face a little proud or sunk of its neighbours and
-    # gently uneven, rounded down to the joint, with the pits and the cracks
-    # cut into it; the mortar a rough bed well below.
-    hr = np.random.default_rng(k)
-    chisel = fractal(n, hr, base=10, octaves=3)
-    face = 0.84 + 0.12 * (hr.random(k)[ids] - 0.5) + 0.16 * (cloud - 0.5) + 0.10 * (chisel - 0.5) + 0.05 * rough * (grain - 0.5)
-    face -= 0.04 * np.clip((0.32 - pits) / 0.08, 0, 1)
-    round_ = np.clip(e / 0.05, 0, 1)
-    round_ = np.sqrt(1 - (1 - round_) ** 2)
-    stone_h = 0.18 + (face - 0.18) * round_
-    bed = 0.08 + 0.06 * grain
-    h = bed * (1 - t[..., 0]) + stone_h * t[..., 0]
-    height = np.clip(h * 255, 0, 255).astype(np.uint8)
-    return np.clip(col, 0, 255).astype(np.uint8), height
+# --- one stone -----------------------------------------------------------------
+
+def stone(name, n, rows, widths, base, rng, *, stagger=True, tint=0.10, spread=0.14,
+          mortar=0.008, round_=0.05, rough=0.5, strata=0.0, worn=0.0, grime=0.25):
+    """Colour at n square and height at NH square, for one kind of stone."""
+    seed = zlib.crc32(name.encode())
+
+    def R(k):
+        return np.random.default_rng(seed + k)
+
+    def layer(m):
+        u, v = grid(m)
+        # Joints wander: the coordinates the blocks are cut at are pushed
+        # about a little, more at the corners where stone chips.
+        wu = (fbm(u, v, R(11), 6, 5) - 0.5) * 0.010
+        wv = (fbm(u, v, R(12), 6, 5) - 0.5) * 0.010
+        bu, bv = (u + wu) % 1.0, (v + wv) % 1.0
+        ids, edge, rise = blocks(bu, bv, rows, widths, R(1))
+        # Chips: now and then a small bite out of a block's edge, only there.
+        chip = fbm(u, v, R(13), 32, 3)
+        e = edge - np.clip((chip - 0.74) * 0.05, 0, 0.006) * (edge < 0.02)
+        # The surface noise: broad clouding warped into veins, the grain of
+        # the stone, strata along the courses, tool marks, and stains.
+        r2 = R(21)
+        q = fbm(u, v, r2, 3, 4)
+        cloud = fbm((u + 0.35 * q) % 1.0, (v + 0.35 * q) % 1.0, r2, 4, 7)
+        grain = fbm(u, v, R(22), 64, 4, 0.6)
+        tool = fbm(u, (v * 4.0) % 1.0, R(23), 24, 3)
+        wob = fbm(u, v, R(25), 2, 4)
+        band = 0.5 + 0.5 * np.sin((v + 0.08 * (wob - 0.5) + 0.02 * cloud) * 2 * np.pi * rows * 3.0)
+        q2 = fbm(u, v, R(26), 4, 4)
+        stain = np.clip((fbm((u + 0.5 * q2) % 1.0, (v + 0.5 * q2) % 1.0, R(27), 5, 5) - 0.58) / 0.12, 0, 1)
+        dark, light = specks(m)
+        return u, v, ids, e, rise, cloud, grain, tool, band, stain, dark, light
+
+    def specks(m):
+        # Mineral grains a pixel or two across, dark and light: per-pixel
+        # noise softened once, so it tiles as the pixel grid does.
+        a = R(24).random((N, N))
+        b = R(28).random((N, N))
+        soft = lambda x: (x + np.roll(x, 1, 0) + np.roll(x, 1, 1) + np.roll(np.roll(x, 1, 0), 1, 1)) / 4
+        d = np.clip((soft(a) - 0.80) / 0.06, 0, 1)
+        l = np.clip((soft(b) - 0.82) / 0.06, 0, 1)
+        if m != N:
+            k = N // m
+            d = d.reshape(m, k, m, k).mean((1, 3))
+            l = l.reshape(m, k, m, k).mean((1, 3))
+        return d, l
+
+    def colour():
+        u, v, ids, e, rise, cloud, grain, tool, band, stain, dark, light = layer(n)
+        k = ids.max() + 1
+        br = R(31)
+        lum = 1.0 - spread / 2 + br.random(k) * spread
+        warm = (br.random(k) - 0.5) * tint
+        grey = (br.random(k) > 0.8) * 0.12
+        b = np.array(base, dtype=float)
+        col = b[None, None, :] * np.stack([1 + warm - grey * 0.3, 1 + warm * 0.3, 1 - warm + grey * 0.2], -1)[ids]
+        col *= lum[ids][..., None]
+        col *= (0.76 + 0.46 * cloud)[..., None]
+        col *= (1 - rough * 0.10 + rough * 0.20 * grain)[..., None]
+        col *= (1 - strata * 0.05 + strata * 0.10 * band)[..., None]
+        # Iron in the stone: rusty patches, warmer and darker.
+        col *= (1 - 0.14 * stain[..., None] * np.array([0.25, 0.75, 1.25]))
+        col *= (1 - 0.30 * dark + 0.18 * light)[..., None]
+        # Grime: darker toward the joints and the lower part of each block,
+        # where water ran and dust settled; the top edge a touch lighter, worn.
+        near = np.exp(-np.clip(e, 0, None) / 0.03)
+        col *= (1 - grime * 0.45 * near - grime * 0.12 * (1 - rise))[..., None]
+        col *= (1 + worn * 0.10 * np.clip(rise - 0.7, 0, 1))[..., None]
+        # Mortar: recessed, dusty and darker than the stone, grainy.
+        mort = b * np.array([0.74, 0.70, 0.65])
+        mort = mort[None, None, :] * (0.80 + 0.35 * grain)[..., None] * (0.9 + 0.2 * cloud)[..., None]
+        t = np.clip((e - mortar) / 0.003, 0, 1)[..., None]
+        col = mort * (1 - t) + col * t
+        return np.clip(col, 0, 255).astype(np.uint8)
+
+    def height():
+        u, v, ids, e, rise, cloud, grain, tool, band, stain, dark, light = layer(NH)
+        k = ids.max() + 1
+        hr = R(41)
+        # Each face a little proud or sunk of its neighbours, gently domed,
+        # dressed with tool marks, pitted; rounded down to the joint.
+        face = 0.82 + 0.10 * (hr.random(k)[ids] - 0.5)
+        face += 0.12 * (cloud - 0.5) + 0.06 * rough * (grain - 0.5) + 0.05 * (tool - 0.5)
+        face -= 0.06 * dark
+        face += 0.03 * strata * (band - 0.5)
+        face += 0.07 * np.sqrt(np.clip(e / 0.12, 0, 1)) - 0.035
+        edge_t = np.clip(e / round_, 0, 1)
+        edge_t = np.sqrt(1 - (1 - edge_t) ** 2)
+        h = 0.22 + (face - 0.22) * edge_t
+        bed = 0.06 + 0.06 * grain
+        t = np.clip((e - mortar) / 0.003, 0, 1)
+        h = bed * (1 - t) + h * t
+        return (np.clip(h, 0, 1) * 255).astype(np.uint8)
+
+    save(name + '.jpg', colour())
+    save(name + '_h.jpg', np.repeat(height()[..., None], 3, -1), q=92)
 
 
-def save(name, arr):
-    if isinstance(arr, tuple):
-        col, height = arr
-        save(name, col)
-        # Grey, written as RGB: every loader gfx3d.texture uses reads that.
-        save(name.replace('.jpg', '_h.jpg'), np.repeat(height[..., None], 3, -1))
-        return
-    Image.fromarray(arr, 'RGB').save(os.path.join(HERE, name), quality=88, optimize=True)
+def save(name, arr, q=86):
+    Image.fromarray(arr, 'RGB').save(os.path.join(HERE, name), quality=q, optimize=True)
     print('wrote', name, os.path.getsize(os.path.join(HERE, name)), 'bytes')
+
+
+def iron():
+    u, v = grid(512)
+    rng = np.random.default_rng(51)
+    rust = fbm(u, v, rng, 6, 5)
+    streak = fbm((u * 4.0) % 1.0, v, rng, 6, 4)
+    pits = fbm(u, v, rng, 64, 3)
+    pitted = np.clip((0.40 - pits) / 0.10, 0, 1)
+    r = np.clip(rust * 0.7 + streak * 0.5 - 0.35, 0, 1)
+    col = np.stack([62 + 90 * r, 52 + 44 * r, 46 + 14 * r], -1) * (0.85 - 0.25 * pitted)[..., None]
+    save('iron.jpg', np.clip(col, 0, 255).astype(np.uint8))
+    h = np.clip(0.75 - 0.35 * pitted + 0.15 * (r - 0.5), 0, 1)
+    save('iron_h.jpg', np.repeat((h * 255).astype(np.uint8)[..., None], 3, -1), q=92)
 
 
 def main():
     rng = np.random.default_rng(7)
-    # Walls: courses of long blocks, warm sandstone.
-    ids, edge = blocks(N, 4, (0.28, 0.55), rng)
-    save('stone_wall.jpg', shade_stone(ids, edge, rng, (190, 160, 118), 0.10, N, spread=0.16))
-    # Floor: big square-ish flagstones, greyer and more worn.
-    ids, edge = blocks(N, 2, (0.4, 0.65), rng)
-    save('stone_floor.jpg', shade_stone(ids, edge, rng, (176, 156, 126), 0.14, N, mortar=0.008, rough=0.5, chip=0.8))
-    # Pillars: drums stacked without a stagger, a column's joints.
-    ids, edge = blocks(N, 3, (1.0, 1.0), rng, stagger=False)
-    save('stone_pillar.jpg', shade_stone(ids, edge, rng, (196, 168, 126), 0.10, N, rough=0.25))
-    # Stair treads: one block per course, heavily worn.
-    ids, edge = blocks(N, 2, (0.5, 0.9), rng)
-    save('stone_step.jpg', shade_stone(ids, edge, rng, (184, 160, 124), 0.12, N, rough=0.45, chip=1.0))
-    # Ceiling: darker, rougher.
-    ids, edge = blocks(N, 3, (0.3, 0.6), rng)
-    save('stone_ceiling.jpg', shade_stone(ids, edge, rng, (150, 128, 100), 0.08, N, rough=0.55, spread=0.14))
-    # Iron for the window bars: dark, with rust coming through.
-    rust = fractal(N, rng, base=6)
-    pits = fractal(N, rng, base=48, octaves=2)
-    iron = np.stack([70 + 70 * rust, 58 + 34 * rust, 48 + 14 * rust], -1) * (0.75 + 0.35 * pits)[..., None]
-    pitted = np.clip(0.55 + 0.45 * (1 - np.clip((0.4 - pits) / 0.15, 0, 1)) - 0.15 * rust, 0, 1)
-    save('iron.jpg', (np.clip(iron, 0, 255).astype(np.uint8), (pitted * 255).astype(np.uint8)))
+    # Walls: courses of long blocks, warm sandstone with its bedding showing.
+    stone('stone_wall', N, 4, (0.28, 0.55), (192, 162, 120), rng, strata=0.6, grime=0.3)
+    # Floor: big flagstones, greyer, worn smooth on top.
+    stone('stone_floor', N, 2, (0.40, 0.65), (172, 154, 128), rng, tint=0.12, rough=0.3,
+          mortar=0.007, round_=0.06, worn=1.0, grime=0.35)
+    # Pillars: drums stacked without a stagger, finer limestone.
+    stone('stone_pillar', N, 3, (1.0, 1.0), (198, 172, 132), rng, stagger=False, rough=0.3,
+          spread=0.08, strata=0.3, grime=0.2)
+    # Stair treads: one block per course, heavily worn on the nosing.
+    stone('stone_step', N, 2, (0.5, 0.9), (184, 160, 124), rng, rough=0.45, round_=0.07,
+          worn=1.0, grime=0.3)
+    # Ceiling: darker, rougher, sooty toward the joints.
+    stone('stone_ceiling', N, 3, (0.3, 0.6), (150, 128, 100), rng, rough=0.6, spread=0.12,
+          grime=0.45)
+    iron()
 
 
 if __name__ == '__main__':

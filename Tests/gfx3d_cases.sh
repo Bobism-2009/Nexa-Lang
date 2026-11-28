@@ -621,14 +621,24 @@ look_case "all four" '    gfx3d.bloom(); gfx3d.rays(); gfx3d.exposure(130); gfx3
 # A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
 # none of it, gfx3d.use(t, size) carries the scaling and the call.
 look_case "use plain" '    let t = gfx3d.texture("a.png");
-    gfx3d.use(t);' '__nexa_gfx3d_use(' '__nexa_g3_uv_for|__nexa_gfx3d_use_tiled'
+    gfx3d.use(t);' '__nexa_gfx3d_use(' '__nexa_g3_uv_for|__nexa_gfx3d_use_tiled|0x84FE'
 # A height image is a slice of its own, drawn by the shadow's receiver: a
 # shadow alone carries none of it, a relief brings the receiver with it.
 look_case "shadow no relief" '    gfx3d.shadow();' '__nexa_g3_shadow_recv' 'nexaRelief|uRelief|__nexa_gfx3d_relief'
 look_case "relief" '    let h = gfx3d.texture("h.png");
-    gfx3d.relief(h, 0.05);' '__nexa_gfx3d_relief( nexaRelief uRelief __nexa_g3_relief_set __nexa_g3_shadow_recv' ''
+    gfx3d.relief(h, 0.05);' '__nexa_gfx3d_relief( nexaRelief uRelief __nexa_g3_relief_set __nexa_g3_shadow_recv __nexa_g3_relief_use33 aNrm' ''
+# Where the source carries the Vulkan renderer (a Windows host), the relief
+# brings its own pipeline and shaders into it.
+if grep -q 'namespace nexa_vk14' "$WORK/look.cpp"; then
+    for sym in draw_relief __nexa_rl_spvz __nexa_vk_rl_tex; do
+        if ! grep -q "$sym" "$WORK/look.cpp"; then
+            echo "FAIL relief on Vulkan: no $sym"
+            fails=$((fails + 1))
+        fi
+    done
+fi
 look_case "use tiled" '    let t = gfx3d.texture("a.png");
-    gfx3d.use(t, 2.0);' '__nexa_gfx3d_use_tiled( __nexa_g3_uv_for(m) __nexa_g3_uvmode' ''
+    gfx3d.use(t, 2.0);' '__nexa_gfx3d_use_tiled( __nexa_g3_uv_for(m) __nexa_g3_uvmode 0x84FE' ''
 
 # The parser, over files written for it. Needs a C++ compiler but no display:
 # loading a model opens no window, deliberately, so that a program can have its

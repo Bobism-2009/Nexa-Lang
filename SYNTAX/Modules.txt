@@ -1865,8 +1865,10 @@ ARGUMENT TYPES
                                    step in the same texture show stones of the
                                    same size. A model keeps its file's
                                    coordinates. gfx3d.use(t) and gfx3d.use(0)
-                                   go back to once a face. A program that never
-                                   passes a size carries none of this
+                                   go back to once a face. A repeated texture
+                                   is filtered anisotropically, so a floor or
+                                   wall seen at a slant stays sharp. A program
+                                   that never passes a size carries none of this
   gfx3d.relief(h, depth)         - textured shapes after it are cut by the
                                    height image h (a gfx3d.texture, grey):
                                    white is the surface, black is `depth` world
@@ -1876,13 +1878,20 @@ ARGUMENT TYPES
                                    the other, low ground is a little darker,
                                    and the texture is looked up where the eye's
                                    ray meets the height, so a groove shows its
-                                   far wall and slides as the camera moves. It
-                                   rides the texture's coordinates, tiling
-                                   included, and needs no gfx3d.shadow (a
-                                   shadow, if taken, still falls on it).
+                                   far wall and slides as the camera moves;
+                                   where the sun rakes across it, a groove is
+                                   half in its own shadow. It rides the
+                                   texture's coordinates, tiling included, and
+                                   needs no gfx3d.shadow (a shadow, if taken,
+                                   still falls on it). It fades out where the
+                                   stone is too far off for its relief to show,
+                                   and costs about 0.1ms a frame at 960x640.
                                    gfx3d.relief(h) is depth 0.05;
-                                   gfx3d.relief(0) stops. The default OpenGL
-                                   window only: elsewhere it draws flat.
+                                   gfx3d.relief(0) stops. Every renderer: the
+                                   OpenGL windows, Vulkan and the browser. On
+                                   Vulkan a textured shape in such a program
+                                   also takes and casts gfx3d.shadow's shadow,
+                                   and its textures carry mip levels.
                                    Examples/textures/make_textures.py writes
                                    a *_h.jpg beside each of its stones
   A shape wearing a texture takes gfx3d.shadow's shadow like any other on

@@ -117,4 +117,31 @@ static const float* __nexa_g3_uv_for(const __nexa_G3Mesh& m) {
         "            glBindBuffer(NEXA_GL_ARRAY_BUFFER, m.gl_uv);\n"
         "        }\n"
         "        glEnableVertexAttribArray((__nexa_GLuint)__nexa_g3_a_uv);\n");
+
+    // A repeated texture covers floors and walls seen at a slant, where a
+    // mip level chosen for the steep direction blurs the other one away.
+    // Anisotropic filtering samples along the slant instead: up to 8 taps,
+    // or what the driver allows. A driver without it ignores the call.
+    put("        __nexa_gl.TexParameteri(NEXA_GL_TEXTURE_2D, NEXA_GL_TEXTURE_WRAP_T, (__nexa_GLint)NEXA_GL_REPEAT);\n",
+        "        __nexa_gl.TexParameteri(NEXA_GL_TEXTURE_2D, NEXA_GL_TEXTURE_WRAP_T, (__nexa_GLint)NEXA_GL_REPEAT);\n"
+        "        {\n"
+        "            typedef void (NEXA_GLAPI *Tpf)(unsigned int, unsigned int, float);\n"
+        "            typedef void (NEXA_GLAPI *Gfv)(unsigned int, float*);\n"
+        "            static Tpf tpf = nullptr;\n"
+        "            static float most = -1.0f;\n"
+        "            if (most < 0.0f) {\n"
+        "                tpf = (Tpf)__nexa_g3_glproc(\"glTexParameterf\");\n"
+        "                Gfv gfv = (Gfv)__nexa_g3_glproc(\"glGetFloatv\");\n"
+        "                most = 0.0f;\n"
+        "                if (gfv) gfv(0x84FFu, &most);\n"
+        "                if (most > 8.0f) most = 8.0f;\n"
+        "            }\n"
+        "            if (tpf && most > 1.0f) tpf(NEXA_GL_TEXTURE_2D, 0x84FEu, most);\n"
+        "        }\n");
+    put("        glTexParameteri(NEXA_GL_TEXTURE_2D, NEXA_GL_TEXTURE_WRAP_T, (__nexa_GLint)NEXA_GL_REPEAT);\n",
+        "        glTexParameteri(NEXA_GL_TEXTURE_2D, NEXA_GL_TEXTURE_WRAP_T, (__nexa_GLint)NEXA_GL_REPEAT);\n"
+        "        glTexParameterf(NEXA_GL_TEXTURE_2D, 0x84FEu, 8.0f);\n");
+    put("void glTexParameteri(__nexa_GLenum, __nexa_GLenum, __nexa_GLint);\n",
+        "void glTexParameteri(__nexa_GLenum, __nexa_GLenum, __nexa_GLint);\n"
+        "void glTexParameterf(__nexa_GLenum, __nexa_GLenum, __nexa_GLfloat);\n");
 }
