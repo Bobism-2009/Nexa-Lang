@@ -2,6 +2,10 @@
 
     python Examples/textures/make_textures.py
 
+Each stone_*.jpg comes with a stone_*_h.jpg beside it: its height, white the
+face of the stone and black the deepest mortar, for gfx3d.relief. Both are
+made from the same blocks, so a joint in the colour is a groove in the height.
+
 Every image tiles: the noise is periodic and the blocks wrap, so
 gfx3d.use(t, size) can repeat one across a wall without a seam. Seeded, so
 the same files come out each time. Needs numpy and Pillow.
@@ -83,20 +87,40 @@ def shade_stone(ids, edge, rng, base, tint_var, n, mortar=0.007, rough=0.35, chi
     # Hairline cracks: where a ridge of noise is thin.
     ridge = 1 - np.abs(2 * fractal(n, rng, base=3, octaves=3) - 1)
     col *= (1 - 0.25 * np.clip((ridge - 0.985) / 0.012, 0, 1))[..., None]
-    # The joint wobbles; the stone darkens softly toward it, worn round.
+    # The joint wobbles; the stone darkens softly toward it, worn round. Less
+    # than a flat picture would need: the relief's light does the rest.
     e = edge + (fractal(n, rng, base=20, octaves=3) - 0.5) * 0.008 * (1 + chip)
     bevel = np.clip(e / 0.03, 0, 1) ** 0.6
-    col *= (0.72 + 0.28 * bevel)[..., None]
+    col *= (0.84 + 0.16 * bevel)[..., None]
     # Mortar: lighter and greyer than the stone, grainy.
     mort = np.array(base, dtype=float) * 0.78
     mort = mort * 0.6 + mort.mean() * 0.4
     mort = mort[None, None, :] * (0.85 + 0.3 * grain)[..., None]
     t = np.clip((e - mortar) / 0.004, 0, 1)[..., None]
     col = mort * (1 - t) + col * t
-    return np.clip(col, 0, 255).astype(np.uint8)
+    # The height: each face a little proud or sunk of its neighbours and
+    # gently uneven, rounded down to the joint, with the pits and the cracks
+    # cut into it; the mortar a rough bed well below.
+    hr = np.random.default_rng(k)
+    chisel = fractal(n, hr, base=10, octaves=3)
+    face = 0.84 + 0.12 * (hr.random(k)[ids] - 0.5) + 0.16 * (cloud - 0.5) + 0.10 * (chisel - 0.5) + 0.05 * rough * (grain - 0.5)
+    face -= 0.04 * np.clip((0.32 - pits) / 0.08, 0, 1)
+    round_ = np.clip(e / 0.05, 0, 1)
+    round_ = np.sqrt(1 - (1 - round_) ** 2)
+    stone_h = 0.18 + (face - 0.18) * round_
+    bed = 0.08 + 0.06 * grain
+    h = bed * (1 - t[..., 0]) + stone_h * t[..., 0]
+    height = np.clip(h * 255, 0, 255).astype(np.uint8)
+    return np.clip(col, 0, 255).astype(np.uint8), height
 
 
 def save(name, arr):
+    if isinstance(arr, tuple):
+        col, height = arr
+        save(name, col)
+        # Grey, written as RGB: every loader gfx3d.texture uses reads that.
+        save(name.replace('.jpg', '_h.jpg'), np.repeat(height[..., None], 3, -1))
+        return
     Image.fromarray(arr, 'RGB').save(os.path.join(HERE, name), quality=88, optimize=True)
     print('wrote', name, os.path.getsize(os.path.join(HERE, name)), 'bytes')
 
@@ -122,7 +146,8 @@ def main():
     rust = fractal(N, rng, base=6)
     pits = fractal(N, rng, base=48, octaves=2)
     iron = np.stack([70 + 70 * rust, 58 + 34 * rust, 48 + 14 * rust], -1) * (0.75 + 0.35 * pits)[..., None]
-    save('iron.jpg', np.clip(iron, 0, 255).astype(np.uint8))
+    pitted = np.clip(0.55 + 0.45 * (1 - np.clip((0.4 - pits) / 0.15, 0, 1)) - 0.15 * rust, 0, 1)
+    save('iron.jpg', (np.clip(iron, 0, 255).astype(np.uint8), (pitted * 255).astype(np.uint8)))
 
 
 if __name__ == '__main__':

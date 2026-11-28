@@ -622,6 +622,11 @@ look_case "all four" '    gfx3d.bloom(); gfx3d.rays(); gfx3d.exposure(130); gfx3
 # none of it, gfx3d.use(t, size) carries the scaling and the call.
 look_case "use plain" '    let t = gfx3d.texture("a.png");
     gfx3d.use(t);' '__nexa_gfx3d_use(' '__nexa_g3_uv_for|__nexa_gfx3d_use_tiled'
+# A height image is a slice of its own, drawn by the shadow's receiver: a
+# shadow alone carries none of it, a relief brings the receiver with it.
+look_case "shadow no relief" '    gfx3d.shadow();' '__nexa_g3_shadow_recv' 'nexaRelief|uRelief|__nexa_gfx3d_relief'
+look_case "relief" '    let h = gfx3d.texture("h.png");
+    gfx3d.relief(h, 0.05);' '__nexa_gfx3d_relief( nexaRelief uRelief __nexa_g3_relief_set __nexa_g3_shadow_recv' ''
 look_case "use tiled" '    let t = gfx3d.texture("a.png");
     gfx3d.use(t, 2.0);' '__nexa_gfx3d_use_tiled( __nexa_g3_uv_for(m) __nexa_g3_uvmode' ''
 
@@ -733,6 +738,8 @@ fi
 
 expect_emit "texture" '__nexa_gfx3d_texture\("a.png"\)' '    let t = gfx3d.texture("a.png");'
 expect_emit "use"     '__nexa_gfx3d_use\(1\)'            '    gfx3d.use(1);'
+expect_emit "relief"  '__nexa_gfx3d_relief\(2, 0.05\)'   '    gfx3d.relief(2, 0.05);'
+expect_emit "relief default depth" '__nexa_gfx3d_relief\(2, -1.0\)' '    gfx3d.relief(2);'
 
 printf '#include <std/gfx3d>\nfn main() {\n    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 255, 0, 0);\n}\n' > "$WORK/notex.nxa"
 if "$NEXAC" "$WORK/notex.nxa" --source "$WORK/notex.cpp" > /dev/null 2>&1; then

@@ -1867,6 +1867,24 @@ ARGUMENT TYPES
                                    coordinates. gfx3d.use(t) and gfx3d.use(0)
                                    go back to once a face. A program that never
                                    passes a size carries none of this
+  gfx3d.relief(h, depth)         - textured shapes after it are cut by the
+                                   height image h (a gfx3d.texture, grey):
+                                   white is the surface, black is `depth` world
+                                   units below it. The light is worked out per
+                                   pixel against that bent surface, so a joint
+                                   catches the sun on one lip and falls dark on
+                                   the other, low ground is a little darker,
+                                   and the texture is looked up where the eye's
+                                   ray meets the height, so a groove shows its
+                                   far wall and slides as the camera moves. It
+                                   rides the texture's coordinates, tiling
+                                   included, and needs no gfx3d.shadow (a
+                                   shadow, if taken, still falls on it).
+                                   gfx3d.relief(h) is depth 0.05;
+                                   gfx3d.relief(0) stops. The default OpenGL
+                                   window only: elsewhere it draws flat.
+                                   Examples/textures/make_textures.py writes
+                                   a *_h.jpg beside each of its stones
   A shape wearing a texture takes gfx3d.shadow's shadow like any other on
   the OpenGL windows and in the browser.
   gfx3d.sound(path)              - load a WAV file; handle, or 0

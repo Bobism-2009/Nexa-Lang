@@ -8470,6 +8470,7 @@ private:
             {"draw",        "gfx3d.draw(id, x, y, z, scale, r, g, b)",                "nnnnnnnn"},
             {"texture",     "gfx3d.texture(path)",                                    "t"},
             {"use",         "gfx3d.use(texture[, size])",                             "nn"},
+            {"relief",      "gfx3d.relief(height[, depth])",                          "nn"},
             {"shader",      "gfx3d.shader(vertex_path, fragment_path)",               "tt"},
             {"use_shader",  "gfx3d.use_shader(shader)",                               "n"},
             {"shader_set",  "gfx3d.shader_set(shader, name, value)",                  "ntn"},
@@ -14595,6 +14596,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (fn == "bloom" && !e.children.empty()) return "__nexa_gfx3d_bloom_set(" + args + ")";
                 if (fn == "rays" && !e.children.empty()) return "__nexa_gfx3d_rays_set(" + args + ")";
                 if (fn == "use" && e.children.size() == 2) return "__nexa_gfx3d_use_tiled(" + args + ")";
+                if (fn == "relief" && e.children.size() == 1) return "__nexa_gfx3d_relief(" + args + ", -1.0)";
                 if (fn == "vignette" && !e.children.empty()) return "__nexa_gfx3d_vignette_set(" + args + ")";
                 if (fn == "grade" && e.children.empty()) return "__nexa_gfx3d_grade_off()";
                 if (fn == "mirror" && e.children.empty()) return "__nexa_gfx3d_mirror_end()";
@@ -15697,6 +15699,12 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             // behind it: a program that never loads a texture carries neither.
             cppUsage.gfx3dTexture = true;
             if (fn == "use" && n.children.size() == 2) cppUsage.gfx3dTile = true;
+        } else if (fn == "relief") {
+            // Drawn by the shadow's receiver shader, so that comes too; a
+            // program with no gfx3d.shadow call never takes a shadow with it.
+            cppUsage.gfx3dRelief = true;
+            cppUsage.gfx3dShadow = true;
+            cppUsage.gfx3dTexture = true;
         } else if (fn == "audio" || fn == "sample" || fn == "audio_queued" ||
             fn == "audio_flush") {
             cppUsage.gfx3dAudio = true;

@@ -89,11 +89,14 @@ inline void gfx3dApplyBloom(std::string& s);
 inline void gfx3dApplyLook(std::string& s, bool rays, bool grade);
 // gfx3d.use(t, size): a texture repeated every size units. Off unless asked.
 inline void gfx3dApplyTile(std::string& s);
+// gfx3d.relief(h, depth): a height image that bends the light and the texture
+// lookup per pixel. Off unless asked, and applied after every other slice.
+inline void gfx3dApplyRelief(std::string& s);
 inline std::string gfx3dModelCpp();
 inline std::string gfx3dEllipsoidCpp();
 
 inline std::string gfx3dRuntimeCpp(bool pad, bool shader, bool aa, bool fog, bool mirror, bool shadow, bool lamp, bool glint, bool bloom,
-                                   bool rays = false, bool grade = false, bool tile = false) {
+                                   bool rays = false, bool grade = false, bool tile = false, bool relief = false) {
     std::string s = R"NEXA_GFX3D(
 // ---------------------------------------------------------------------------
 // std/gfx3d runtime
@@ -647,6 +650,7 @@ static double __nexa_g3_now_ms(void) {
     if (glint) gfx3dApplyGlint(s);
     if (bloom) gfx3dApplyBloom(s);
     gfx3dApplyLook(s, rays, grade);
+    if (relief) gfx3dApplyRelief(s);
     return s;
 }
 
@@ -1124,6 +1128,7 @@ static void __nexa_g3_platform_camera(void) {
 #include "gfx3d_bloom.inc"
 #include "gfx3d_look.inc"
 #include "gfx3d_tile.inc"
+#include "gfx3d_relief.inc"
 
 inline void gfx3dApplyMirror(std::string& s) {
     auto put = [&](const std::string& from, const std::string& to) {

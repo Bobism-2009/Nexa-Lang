@@ -3,7 +3,7 @@
 //   build: NexaC Examples/sunlit_hall_demo.nxa -o sunlit_hall && ./sunlit_hall
 //          (run from the repo root, or from Examples/, so it finds textures/)
 //   drive: left/right look around, up/down walk, 1 shafts, 2 grade, 3 glow,
-//          escape quits
+//          4 relief, escape quits
 //
 // Everything bright here is the sky behind the window and the floor the sun
 // lands on. gfx3d.bloom spreads a glow from them, gfx3d.rays streams shafts
@@ -15,7 +15,10 @@
 // The stone is Examples/textures/*.jpg (made by make_textures.py beside them),
 // worn with gfx3d.use(texture, size): the image repeats every `size` units,
 // so a wall shows blocks a stone's width across instead of one image
-// stretched over it.
+// stretched over it. Each has a height image, *_h.jpg, worn with
+// gfx3d.relief(height, depth): the joints are cut that deep into the stone,
+// so they catch the sun on one lip and fall dark on the other, and the faces
+// slide over them as you walk.
 #include <std/gfx3d>
 #include <std/io>
 #include <std/math>
@@ -33,9 +36,32 @@ let PILLAR = 0;
 let STEP = 0;
 let CEIL = 0;
 let IRON = 0;
+let WALL_H = 0;
+let FLOOR_H = 0;
+let PILLAR_H = 0;
+let STEP_H = 0;
+let CEIL_H = 0;
+let IRON_H = 0;
+
+// Whether the stone wears its height, toggled with 4.
+let RELIEF = 1;
+
+// A texture, repeated every `size` units, with its height cut into it.
+fn wear(t: int, size: float): int {
+    gfx3d.use(t, size);
+    if (RELIEF == 0) { gfx3d.relief(0); }
+    else if (t == WALL) { gfx3d.relief(WALL_H, 0.08); }
+    else if (t == FLOOR) { gfx3d.relief(FLOOR_H, 0.06); }
+    else if (t == PILLAR) { gfx3d.relief(PILLAR_H, 0.05); }
+    else if (t == STEP) { gfx3d.relief(STEP_H, 0.04); }
+    else if (t == CEIL) { gfx3d.relief(CEIL_H, 0.08); }
+    else if (t == IRON) { gfx3d.relief(IRON_H, 0.01); }
+    else { gfx3d.relief(0); }
+    return 0;
+}
 
 fn stone(t: int, size: float, x: float, y: float, z: float, w: float, h: float, d: float): int {
-    gfx3d.use(t, size);
+    wear(t, size);
     gfx3d.box(x, y, z, w, h, d, 255, 255, 255);
     return 0;
 }
@@ -48,7 +74,7 @@ fn back_wall(): int {
     stone(WALL, 4.0, 0.0, 1.25, -10.5, 3.0, 2.5, 2.0);
     stone(WALL, 4.0, 0.0, 11.25, -10.5, 3.0, 1.5, 2.0);
     stone(STEP, 1.0, 0.0, 2.6, -9.45, 3.4, 0.2, 0.5);
-    gfx3d.use(IRON, 1.0);
+    wear(IRON, 1.0);
     for (i in 0..4) {
         gfx3d.box(-1.1 + i * 0.73, 6.0, -10.6, 0.1, 7.0, 0.1, 255, 255, 255);
     }
@@ -61,7 +87,7 @@ fn pillars(): int {
     for (i in 0..3) {
         let z = -7.0 + i * 4.0;
         stone(STEP, 1.0, -4.6, 0.35, z, 1.9, 0.7, 1.9);
-        gfx3d.use(PILLAR, 3.0);
+        wear(PILLAR, 3.0);
         gfx3d.cylinder(-4.6, 0.7, z, -4.6, 10.8, z, 0.7, 255, 255, 255);
         stone(STEP, 1.0, -4.6, 11.1, z, 1.9, 0.6, 1.9);
     }
@@ -85,7 +111,7 @@ fn stair(): int {
 
 // A big stone urn in the near corner.
 fn urn(): int {
-    gfx3d.use(PILLAR, 1.0);
+    wear(PILLAR, 1.0);
     gfx3d.cylinder(-3.0, 0.0, 2.6, -3.0, 0.35, 2.6, 0.6, 230, 220, 205);
     gfx3d.cone(-3.0, 0.35, 2.6, -3.0, 0.85, 2.6, 0.6, 230, 220, 205);
     gfx3d.sphere(-3.0, 1.45, 2.6, 0.85, 230, 220, 205);
@@ -131,6 +157,12 @@ fn main() {
     STEP = tex("stone_step.jpg");
     CEIL = tex("stone_ceiling.jpg");
     IRON = tex("iron.jpg");
+    WALL_H = tex("stone_wall_h.jpg");
+    FLOOR_H = tex("stone_floor_h.jpg");
+    PILLAR_H = tex("stone_pillar_h.jpg");
+    STEP_H = tex("stone_step_h.jpg");
+    CEIL_H = tex("stone_ceiling_h.jpg");
+    IRON_H = tex("iron_h.jpg");
     if (WALL == 0) { io.println("no textures: run from the repo root or from Examples/"); }
 
     gfx3d.perspective(62.0, 0.1, 120.0);
@@ -144,7 +176,7 @@ fn main() {
     gfx3d.exposure(140);
     gfx3d.grade(75, 40);
     gfx3d.vignette(140);
-    io.println("left/right look, up/down walk, 1 shafts, 2 grade, 3 glow, escape quits");
+    io.println("left/right look, up/down walk, 1 shafts, 2 grade, 3 glow, 4 relief, escape quits");
 
     let yaw = 0.0;
     let z = 9.0;
@@ -174,6 +206,7 @@ fn main() {
             }
         }
         if (gfx3d.pressed("3")) { glow = 1 - glow; gfx3d.bloom(glow * 200); }
+        if (gfx3d.pressed("4")) { RELIEF = 1 - RELIEF; }
         if (gfx3d.pressed("escape")) { gfx3d.close(); }
 
         gfx3d.camera(-0.5, 2.4, z, -0.5 + math.sin(yaw) * 10.0, 4.6, z - math.cos(yaw) * 10.0);
@@ -187,12 +220,14 @@ fn main() {
         // unshaded: ambient 255 is every face its own flat colour.
         gfx3d.clear(250, 238, 214);
         gfx3d.use(0);
+        gfx3d.relief(0);
         gfx3d.ambient(255);
         gfx3d.box(0.0, 6.0, -16.0, 30.0, 30.0, 0.5, 255, 250, 236);
         gfx3d.ambient(78);
         room();
         hall();
         gfx3d.use(0);
+        gfx3d.relief(0);
 
         gfx3d.present();
     }

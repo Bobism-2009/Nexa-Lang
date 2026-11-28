@@ -1,0 +1,6 @@
+// A height image and how deep, or a 0 to stop: three numbers is not a relief.
+#include <std/gfx3d>
+
+fn main() {
+    gfx3d.relief(1, 0.05, 2);
+}
