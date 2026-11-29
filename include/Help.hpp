@@ -697,6 +697,8 @@ no array of pixels to read back.
             gfx3d.use(t)              shapes after it wear t; gfx3d.use(0) stops
             gfx3d.use(t, size)        the same, the image repeated every size units
             gfx3d.relief(h, depth)    textured shapes after it cut that deep by height h
+            gfx3d.merge() / merged()  keep the shapes between as one model, textured in
+                                      world coordinates so they meet; gfx3d.draw it
                                       the shape's colour tints it; alpha cuts holes
   2D layer  #include <std/gfx> too, and gfx.rect / gfx.text / gfx.fill / ...
             draw over the 3D window -- no gfx.open. Cleared each gfx3d.clear;

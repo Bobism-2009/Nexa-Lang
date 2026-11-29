@@ -1894,6 +1894,25 @@ ARGUMENT TYPES
                                    and its textures carry mip levels.
                                    Examples/textures/make_textures.py writes
                                    a *_h.jpg beside each of its stones
+  gfx3d.merge()                  - shapes drawn after it are kept, not drawn:
+                                   boxes, cubes, spheres, cylinders, cones,
+                                   capsules and models (gfx3d.tri, line3 and
+                                   grid still draw at once)
+  gfx3d.merged()                 - ends the merge and gives the shapes back as
+                                   one model handle (0 if nothing was kept).
+                                   gfx3d.draw(m, 0, 0, 0, 1.0, r, g, b) draws it
+                                   where it was built, in draw's colour (the
+                                   shapes' own colours are not kept). Its
+                                   texture coordinates are the world's,
+                                   projected along whichever axis each face
+                                   looks down, so a texture runs on from one box
+                                   into the next instead of starting again at
+                                   each box's corner -- a wall or a stair built
+                                   of many boxes shows one course of stone, not
+                                   one per box. With gfx3d.use(t, size) the
+                                   image repeats every size world units. Best
+                                   for flat-faced shapes; one draw where there
+                                   were many. Build after gfx3d.open
   A shape wearing a texture takes gfx3d.shadow's shadow like any other on
   the OpenGL windows and in the browser.
   gfx3d.sound(path)              - load a WAV file; handle, or 0

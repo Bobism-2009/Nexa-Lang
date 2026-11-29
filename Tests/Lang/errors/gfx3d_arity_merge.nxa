@@ -1,0 +1,6 @@
+// gfx3d.merge takes nothing: what it collects is whatever is drawn next.
+#include <std/gfx3d>
+
+fn main() {
+    gfx3d.merge(1);
+}

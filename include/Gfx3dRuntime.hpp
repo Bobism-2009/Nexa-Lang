@@ -92,11 +92,15 @@ inline void gfx3dApplyTile(std::string& s);
 // gfx3d.relief(h, depth): a height image that bends the light and the texture
 // lookup per pixel. Off unless asked, and applied after every other slice.
 inline void gfx3dApplyRelief(std::string& s);
+// gfx3d.merge / merged: shapes kept as one mesh in world coordinates.
+inline void gfx3dApplyMerge(std::string& s, bool tile);
+inline void gfx3dApplyMergeModel(std::string& s);
+inline std::string gfx3dMergeCpp();
 inline std::string gfx3dModelCpp();
 inline std::string gfx3dEllipsoidCpp();
 
 inline std::string gfx3dRuntimeCpp(bool pad, bool shader, bool aa, bool fog, bool mirror, bool shadow, bool lamp, bool glint, bool bloom,
-                                   bool rays = false, bool grade = false, bool tile = false, bool relief = false) {
+                                   bool rays = false, bool grade = false, bool tile = false, bool relief = false, bool merge = false) {
     std::string s = R"NEXA_GFX3D(
 // ---------------------------------------------------------------------------
 // std/gfx3d runtime
@@ -644,6 +648,7 @@ static double __nexa_g3_now_ms(void) {
 }
 )NEXA_GFX3D" + gfx3dPlatformCpp(shader, aa, fog) + gfx3dApiCpp(pad, aa, fog);
     if (tile) gfx3dApplyTile(s);
+    if (merge) gfx3dApplyMerge(s, tile);
     if (mirror) gfx3dApplyMirror(s);
     if (shadow) gfx3dApplyShadow(s);
     if (lamp) gfx3dApplyLamp(s);
@@ -1129,6 +1134,7 @@ static void __nexa_g3_platform_camera(void) {
 #include "gfx3d_look.inc"
 #include "gfx3d_tile.inc"
 #include "gfx3d_relief.inc"
+#include "gfx3d_merge.inc"
 
 inline void gfx3dApplyMirror(std::string& s) {
     auto put = [&](const std::string& from, const std::string& to) {

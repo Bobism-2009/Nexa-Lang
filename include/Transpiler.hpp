@@ -8471,6 +8471,8 @@ private:
             {"texture",     "gfx3d.texture(path)",                                    "t"},
             {"use",         "gfx3d.use(texture[, size])",                             "nn"},
             {"relief",      "gfx3d.relief(height[, depth])",                          "nn"},
+            {"merge",       "gfx3d.merge()",                                          ""},
+            {"merged",      "gfx3d.merged()",                                         ""},
             {"shader",      "gfx3d.shader(vertex_path, fragment_path)",               "tt"},
             {"use_shader",  "gfx3d.use_shader(shader)",                               "n"},
             {"shader_set",  "gfx3d.shader_set(shader, name, value)",                  "ntn"},
@@ -15699,6 +15701,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             // behind it: a program that never loads a texture carries neither.
             cppUsage.gfx3dTexture = true;
             if (fn == "use" && n.children.size() == 2) cppUsage.gfx3dTile = true;
+        } else if (fn == "merge" || fn == "merged") {
+            // The merged shape is a model, drawn by gfx3d.draw.
+            cppUsage.gfx3dMerge = true;
+            cppUsage.gfx3dModel = true;
         } else if (fn == "relief") {
             // Drawn by the shadow's receiver shader, so that comes too; a
             // program with no gfx3d.shadow call never takes a shadow with it.

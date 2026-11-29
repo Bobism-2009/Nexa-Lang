@@ -269,6 +269,8 @@ public:
         bool gfx3dTile = false;
         // gfx3d.relief(h, depth): height images that give a texture depth.
         bool gfx3dRelief = false;
+        // gfx3d.merge / merged: shapes kept as one mesh.
+        bool gfx3dMerge = false;
         // gfx3d.ellipsoid. A squashed sphere, outside the main renderer so a
         // program that only draws round spheres does not carry it.
         bool gfx3dEllipsoid = false;
@@ -2468,14 +2470,19 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             // by gfx3d.poll in the same frame would leave pad_pressed with
             // nothing between the two samples to report.
             out += gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
-                                   usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief);
+                                   usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
             if (usage.gfx3dEllipsoid) out += gfx3dEllipsoidCpp();
             // After the runtime, not before: the model block draws through
             // __nexa_g3_vert_n and the vertex batch, which are defined up there.
             // Before the model block and after the runtime: it swaps the
             // globals the drawing code reads its locations out of.
             if (usage.gfx3dShader) out += gfx3dShaderCpp();
-            if (usage.gfx3dModel || usage.physicsMesh) out += gfx3dModelCpp();
+            if (usage.gfx3dModel || usage.physicsMesh) {
+                std::string models = gfx3dModelCpp();
+                if (usage.gfx3dMerge) gfx3dApplyMergeModel(models);
+                out += models;
+                if (usage.gfx3dMerge) out += gfx3dMergeCpp();
+            }
             if (usage.physicsMesh) out += physicsMeshCpp(usage.physicsBody);
             // gfx3d.texture decodes with std/gfx's decoder. Both chunks are
             // guarded, so if gfx.image already brought them they are empty here.

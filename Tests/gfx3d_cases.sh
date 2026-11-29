@@ -644,6 +644,14 @@ if grep -q 'namespace nexa_vk14' "$WORK/look.cpp"; then
         fi
     done
 fi
+# Merging is a slice of its own: a program that only loads models carries
+# none of it, one that merges carries the collector and the model it makes.
+look_case "model no merge" '    let m = gfx3d.model("a.obj");
+    gfx3d.draw(m, 0.0, 0.0, 0.0, 1.0, 255, 255, 255);' '__nexa_gfx3d_draw(' '__nexa_g3_merge_add|__nexa_gfx3d_merged|mm.world'
+look_case "merge" '    gfx3d.merge();
+    gfx3d.box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 255, 255, 255);
+    let m = gfx3d.merged();
+    gfx3d.draw(m, 0.0, 0.0, 0.0, 1.0, 255, 255, 255);' '__nexa_g3_merge_add __nexa_gfx3d_merged( __nexa_g3_merging mm.world' ''
 look_case "use tiled" '    let t = gfx3d.texture("a.png");
     gfx3d.use(t, 2.0);' '__nexa_gfx3d_use_tiled( __nexa_g3_uv_for(m) __nexa_g3_uvmode 0x84FE' ''
 
@@ -756,6 +764,8 @@ fi
 expect_emit "texture" '__nexa_gfx3d_texture\("a.png"\)' '    let t = gfx3d.texture("a.png");'
 expect_emit "use"     '__nexa_gfx3d_use\(1\)'            '    gfx3d.use(1);'
 expect_emit "relief"  '__nexa_gfx3d_relief\(2, 0.05\)'   '    gfx3d.relief(2, 0.05);'
+expect_emit "merge"   '__nexa_gfx3d_merge\(\)'           '    gfx3d.merge();'
+expect_emit "merged"  '__nexa_gfx3d_merged\(\)'          '    let m = gfx3d.merged();'
 expect_emit "relief default depth" '__nexa_gfx3d_relief\(2, -1.0\)' '    gfx3d.relief(2);'
 
 printf '#include <std/gfx3d>\nfn main() {\n    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 255, 0, 0);\n}\n' > "$WORK/notex.nxa"
