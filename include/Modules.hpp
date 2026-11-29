@@ -11,6 +11,7 @@
 #include "GfxRuntime.hpp"
 #include "UiRuntime.hpp"
 #include "Gfx3dRuntime.hpp"
+#include "ParRows.hpp"
 #include "PhysicsRuntime.hpp"
 #include "JsonRuntime.hpp"
 #include "PlatformEmit.hpp"
@@ -211,6 +212,8 @@ public:
         bool gfxWindow = false;
         bool gfxBorderless = false;
         bool gfxOntop = false;
+        // gfx.threads / gfx3d.threads: the pixel loops shared across the cores.
+        bool gfxThreads = false;
         bool gfxTransparent = false;
         // std/gfx3d. The drawing half is one block and is not sliced the way
         // GfxNeed slices gfx: it is one renderer, and there is nothing in it
@@ -2399,6 +2402,10 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             // the only copy, so it has to carry whichever module asked to rumble.
             out += gfxPadStackCpp(wantRumble);
         }
+        // The thread pool behind gfx.threads and gfx3d.threads, ahead of both
+        // runtimes, whose loops call into it.
+        const bool wantPar = usage.gfxThreads && ((hasGfx() && usage.gfx) || (hasGfx3d() && usage.gfx3d));
+        if (wantPar) out += parRowsCpp();
         if (hasGfx() && usage.gfx) {
             GfxNeed need;
             need.alpha = usage.gfxAlpha;
@@ -2461,7 +2468,13 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             // so the edge readers need the whole of gfx.key() underneath them.
             if (need.keyEdge) need.keys = true;
             need.ui = usage.ui;
-            out += gfxRuntimeCpp(need);
+            if (wantPar) {
+                std::string g = gfxRuntimeCpp(need);
+                gfxApplyThreads(g);
+                out += g;
+            } else {
+                out += gfxRuntimeCpp(need);
+            }
             if (usage.ui) out += uiForwardDeclsCpp();
         }
         if (hasGfx3d() && usage.gfx3d) {
@@ -2469,8 +2482,12 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             // reads the pads, gfx.poll takes the snapshot and a second one taken
             // by gfx3d.poll in the same frame would leave pad_pressed with
             // nothing between the two samples to report.
-            out += gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
-                                   usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
+            {
+                std::string g3 = gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
+                                                 usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
+                if (wantPar) gfx3dApplyThreads(g3);
+                out += g3;
+            }
             if (usage.gfx3dEllipsoid) out += gfx3dEllipsoidCpp();
             // After the runtime, not before: the model block draws through
             // __nexa_g3_vert_n and the vertex batch, which are defined up there.

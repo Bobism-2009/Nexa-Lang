@@ -5442,7 +5442,7 @@ private:
                     || e.value == "audio" || e.value == "sample"
                     || e.value == "audio_queued" || e.value == "audio_flush"
                     || e.value == "fullscreen" || e.value == "borderless"
-                    || e.value == "ontop" || e.value == "transparent"
+                    || e.value == "ontop" || e.value == "transparent" || e.value == "threads"
                     || e.value == "poly" || e.value == "fill_poly"
                     || e.value == "smooth") return "int";
                 // What is left is the void set the parser refuses in value
@@ -8473,6 +8473,7 @@ private:
             {"relief",      "gfx3d.relief(height[, depth])",                          "nn"},
             {"merge",       "gfx3d.merge()",                                          ""},
             {"merged",      "gfx3d.merged()",                                         ""},
+            {"threads",     "gfx3d.threads([on])",                                    "n"},
             {"shader",      "gfx3d.shader(vertex_path, fragment_path)",               "tt"},
             {"use_shader",  "gfx3d.use_shader(shader)",                               "n"},
             {"shader_set",  "gfx3d.shader_set(shader, name, value)",                  "ntn"},
@@ -8540,6 +8541,7 @@ private:
             {"fullscreen",      "gfx.fullscreen([on])",                            "n"},
             {"borderless",      "gfx.borderless([on])",                            "n"},
             {"ontop",           "gfx.ontop([on])",                                 "n"},
+            {"threads",         "gfx.threads([on])",                               "n"},
             {"transparent",     "gfx.transparent([on])",                           "n"},
             {"audio",           "gfx.audio([rate])",                               "n"},
             {"sample",          "gfx.sample(s)",                                   "n"},
@@ -14599,6 +14601,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (fn == "rays" && !e.children.empty()) return "__nexa_gfx3d_rays_set(" + args + ")";
                 if (fn == "use" && e.children.size() == 2) return "__nexa_gfx3d_use_tiled(" + args + ")";
                 if (fn == "relief" && e.children.size() == 1) return "__nexa_gfx3d_relief(" + args + ", -1.0)";
+                if (fn == "threads") return "__nexa_par_threads(" + (e.children.empty() ? std::string("-1") : args) + ")";
                 if (fn == "vignette" && !e.children.empty()) return "__nexa_gfx3d_vignette_set(" + args + ")";
                 if (fn == "grade" && e.children.empty()) return "__nexa_gfx3d_grade_off()";
                 if (fn == "mirror" && e.children.empty()) return "__nexa_gfx3d_mirror_end()";
@@ -14824,6 +14827,11 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (fn == "ontop") {
                     std::string v = e.children.empty() ? "-1" : a(0);
                     return "__nexa_gfx_ontop(" + v + ")";
+                }
+                // The pool is shared with gfx3d.threads: one call, one name.
+                if (fn == "threads") {
+                    std::string v = e.children.empty() ? "-1" : a(0);
+                    return "__nexa_par_threads(" + v + ")";
                 }
                 if (fn == "transparent") {
                     std::string v = e.children.empty() ? "-1" : a(0);
@@ -15701,6 +15709,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             // behind it: a program that never loads a texture carries neither.
             cppUsage.gfx3dTexture = true;
             if (fn == "use" && n.children.size() == 2) cppUsage.gfx3dTile = true;
+        } else if (fn == "threads") {
+            // The same pool as gfx.threads.
+            cppUsage.gfxThreads = true;
         } else if (fn == "merge" || fn == "merged") {
             // The merged shape is a model, drawn by gfx3d.draw.
             cppUsage.gfx3dMerge = true;
@@ -15877,6 +15888,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             // Both forms again, and for the same reason: the field is always
             // emitted, but the only thing that ever writes it is this call.
             cppUsage.gfxOntop = true;
+        } else if (fn == "threads") {
+            cppUsage.gfxThreads = true;
         } else if (fn == "transparent") {
             // And a third time, with more riding on it: this flag is what the
             // X11 window's visual is chosen from, so a program that only ever

@@ -1,0 +1,6 @@
+// gfx3d.threads is on or off, like gfx.threads.
+#include <std/gfx3d>
+
+fn main() {
+    gfx3d.threads(1, 4);
+}

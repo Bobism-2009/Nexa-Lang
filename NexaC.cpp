@@ -3917,12 +3917,21 @@ int main(int argc, char* argv[]) {
         // Anything that goes wrong -- a library that wants the full startup, a toolchain that
         // will not link it -- costs one more build: the ordinary one, which shows its own
         // output as it always did.
+        //
+        // The one thread starter it takes is gfx.threads' pool (include/ParRows.hpp): its
+        // workers keep no thread_local and nothing of the C runtime's beyond what the UCRT
+        // sets up for each thread inside its own DLL, and what the entry leaves out -- TLS
+        // callbacks -- is only ever for those.
+        const size_t firstThread = cpp.find("CreateThread");
+        const bool onlyPoolThreads = firstThread == std::string::npos ||
+            (cpp.compare(firstThread, 41, "CreateThread(nullptr, 0, __nexa_par_main,") == 0 &&
+             cpp.find("CreateThread", firstThread + 1) == std::string::npos);
         if (slimTarget && noExceptions && cppTarget == nexa::CppTarget::Windows && !buildDll && !buildShared &&
             nexaLinkInputsAreResourcesOnly(linkInputs) && !modules.inlineCppNeedsCxxRuntime() && !modules.hasForeignHeader() &&
             std::getenv("NEXA_NO_SLIM_ENTRY") == nullptr &&
             cpp.find("std::thread") == std::string::npos && cpp.find("thread_local") == std::string::npos &&
             cpp.find("<thread>") == std::string::npos && cpp.find("<mutex>") == std::string::npos &&
-            cpp.find("CreateThread") == std::string::npos && cpp.find("_beginthread") == std::string::npos &&
+            onlyPoolThreads && cpp.find("_beginthread") == std::string::npos &&
             cpp.find("__declspec(thread)") == std::string::npos) {
             const bool withArgs = cpp.find("int main(int argc, char** argv)") != std::string::npos;
             { std::ofstream eo(cppPath, std::ios::app); eo << nexaWinEntryCpp(withArgs, noConsole); }

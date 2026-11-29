@@ -7119,7 +7119,7 @@ private:
         // One strength shakes both motors, two drive them apart.
         else if (method == "rumble") { argc = 2; argcMax = 3; }
         else if (method == "fullscreen" || method == "borderless"
-                 || method == "ontop" || method == "transparent") { argc = 0; argcMax = 1; }
+                 || method == "ontop" || method == "transparent" || method == "threads") { argc = 0; argcMax = 1; }
         else if (method == "key" || method == "pressed" || method == "released"
                  || method == "mouse" || method == "maxfps") argc = 1;
         else if (method == "get") argc = 2;
@@ -7155,7 +7155,7 @@ private:
         else {
             throw std::runtime_error(nexaSuggestFromUse("Unknown gfx method 'gfx." + method +
                 "' at line " + std::to_string(methodTok.line) +
-                " (use open, close, resize, width, height, scale, title, icon, cursor, poll, closed, clear, plot, fill, rect, round_rect, fill_round_rect, line, smooth, circle, fill_circle, ellipse, fill_ellipse, arc, pie, tri, fill_tri, poly, fill_poly, text, text_size, text_width, text_height, get, present, image, decode, image_w, image_h, upload, blit, blit_rot, alpha, save, key, pressed, released, wheel, wheel_x, typed, mouse_x, mouse_y, mouse, pads, pad, pad_pressed, pad_axis, rumble, audio, sample, audio_queued, audio_flush, sound, play, loop, stop, volume, fullscreen, borderless, ontop, transparent, maxfps)", method, "gfx."));
+                " (use open, close, resize, width, height, scale, title, icon, cursor, poll, closed, clear, plot, fill, rect, round_rect, fill_round_rect, line, smooth, circle, fill_circle, ellipse, fill_ellipse, arc, pie, tri, fill_tri, poly, fill_poly, text, text_size, text_width, text_height, get, present, image, decode, image_w, image_h, upload, blit, blit_rot, alpha, save, key, pressed, released, wheel, wheel_x, typed, mouse_x, mouse_y, mouse, pads, pad, pad_pressed, pad_axis, rumble, audio, sample, audio_queued, audio_flush, sound, play, loop, stop, volume, fullscreen, borderless, ontop, transparent, threads, maxfps)", method, "gfx."));
         }
         if (!match(TokenType::LParen)) {
             throw std::runtime_error("Expected '(' after gfx." + method + " at line " + std::to_string(peek().line));
@@ -7253,6 +7253,9 @@ private:
                 }
                 if (method == "ontop") {
                     throw std::runtime_error("gfx.ontop() or gfx.ontop(on) at line " + std::to_string(line));
+                }
+                if (method == "threads") {
+                    throw std::runtime_error("gfx.threads() or gfx.threads(on) at line " + std::to_string(line));
                 }
                 if (method == "transparent") {
                     throw std::runtime_error("gfx.transparent() or gfx.transparent(on) at line " + std::to_string(line));
@@ -7372,6 +7375,7 @@ private:
         else if (method == "vignette") { argc = 0; argcMax = 1; }
         else if (method == "relief") { argc = 1; argcMax = 2; }
         else if (method == "merge" || method == "merged") argc = 0;
+        else if (method == "threads") { argc = 0; argcMax = 1; }
         // Sound. The same names and the same arities as std/gfx, down to which
         // argument may be left off, because it is the same mixer underneath --
         // see soundStackCpp in GfxRuntime.hpp. A program that knows gfx.play
@@ -7429,7 +7433,7 @@ private:
                 " maxfps, vsync, renderer, antialias, backend, key, pressed,"
                 " released, typed, wheel, wheel_x, mouse, mouse_x, mouse_y,"
                 " pads, pad, pad_pressed, pad_axis, rumble,"
-                " model, draw, model_tris, texture, use,"
+                " model, draw, model_tris, texture, use, relief, merge, merged, threads,"
                 " shader, use_shader, shader_set, shader_error,"
                 " sound, play, loop, stop, volume,"
                 " audio, sample, audio_queued, audio_flush)", method, "gfx3d."));
@@ -7511,6 +7515,7 @@ private:
             else if (method == "relief") sig = "gfx3d.relief(height, depth) or gfx3d.relief(0)";
             else if (method == "merge") sig = "gfx3d.merge()";
             else if (method == "merged") sig = "gfx3d.merged()";
+            else if (method == "threads") sig = "gfx3d.threads() or gfx3d.threads(on)";
             else if (method == "tri") sig = "gfx3d.tri(x1, y1, z1, x2, y2, z2, x3, y3, z3, r, g, b)";
             else if (method == "maxfps") sig = "gfx3d.maxfps(fps)";
             else if (method == "vsync") sig = "gfx3d.vsync() or gfx3d.vsync(on)";

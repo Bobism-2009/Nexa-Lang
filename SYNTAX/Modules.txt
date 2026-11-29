@@ -904,6 +904,25 @@ ARGUMENT TYPES
                                    wasm: the canvas composites over the page already, so
                                    this takes away the opaque backdrop it is given when
                                    the window opens and lets the page through
+  gfx.threads(on)                - draw with every core: 1 turns it on, 0 off
+  gfx.threads()                    (the default); answers how many threads now
+                                   draw, 1 when off. gfx.clear, fill, fill_circle,
+                                   fill_ellipse, fill_tri, fill_poly, blit and
+                                   blit_rot cut a big draw into rows and share
+                                   them out; each call has still finished when it
+                                   returns, and the picture is the same to the
+                                   pixel. A draw under ~32,000 pixels stays on
+                                   the program's own thread, where handing it
+                                   out would cost more than it saves. One thread
+                                   per physical core -- the program's own makes
+                                   one more where cores have a second
+                                   hyperthread -- started the first time it is
+                                   turned on and asleep while it is off. A
+                                   full-window clear or opaque fill is also
+                                   written a word at a time in a program that
+                                   calls this, on or off. The same pool as
+                                   gfx3d.threads. In the browser there is one
+                                   thread, so it answers 1 and changes nothing
   gfx.audio([rate])              - open 16-bit mono PCM output (default 44100 Hz); 1/0
                                    Windows: winmm waveOut (-lwinmm). wasm: Web Audio
                                    macOS: AudioQueue (-framework AudioToolbox)
@@ -1278,6 +1297,17 @@ ARGUMENT TYPES
                                    on waits for the page's next animation frame, so
                                    a hidden tab pauses the loop; off only yields to
                                    the page between frames
+  gfx3d.threads(on)              - use every core: 1 turns it on, 0 off (the
+  gfx3d.threads()                  default); answers how many threads now work,
+                                   1 when off. The GPU draws a 3D scene, so what
+                                   is shared out is the CPU's part: lighting a
+                                   mesh's corners -- done again every frame for a
+                                   model that turns, and the cost that grows with
+                                   its triangles -- and building a texture's
+                                   mipmaps when it loads. Meshes under ~4,000
+                                   corners stay on the program's own thread. The
+                                   same pool as gfx.threads, which a program with
+                                   both turns on for both
   gfx3d.antialias(on)            - smooth the edges of what is drawn. 1 asks for
                                    eight samples a pixel, or four where the
                                    driver has no eight, and 0 leaves the window

@@ -1,0 +1,5 @@
+// gfx.threads is on or off: a thread count is not one of its arguments.
+#include <std/gfx>
+fn main() {
+    let n: int = gfx.threads(1, 4);
+}

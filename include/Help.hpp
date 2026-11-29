@@ -574,6 +574,7 @@ or an Emscripten canvas; no extra library to install on any of them.
             gfx.title()  gfx.title(s)  gfx.cursor([on])
   style     gfx.fullscreen([on])   gfx.borderless([on])
             gfx.ontop([on])        gfx.transparent([on])
+            gfx.threads([on])      draw big shapes and blits on every core
   draw      gfx.clear(r,g,b)   gfx.plot(x,y,r,g,b)   gfx.get(x,y)
             gfx.fill(...)      gfx.rect(...)
             gfx.round_rect(...)     gfx.fill_round_rect(...)
@@ -635,6 +636,7 @@ no array of pixels to read back.
             gfx3d.width()             gfx3d.height()
             gfx3d.vsync([on])         wait for the monitor; on by default
             gfx3d.antialias(on)       smooth edges; call it before open
+            gfx3d.threads([on])       light big meshes on every core
   camera    gfx3d.camera(ex, ey, ez, tx, ty, tz)     eye, then what it looks at
             gfx3d.perspective(fov, near, far)        fov in degrees
   draw      gfx3d.clear(r, g, b)
