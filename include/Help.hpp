@@ -637,6 +637,8 @@ no array of pixels to read back.
             gfx3d.vsync([on])         wait for the monitor; on by default
             gfx3d.antialias(on)       smooth edges; call it before open
             gfx3d.threads([on])       light big meshes on every core
+  weather   gfx3d.weather(kind[, amount])   clear, cloudy, rain, storm, snow, fog
+            gfx3d.wind(x, z)          slants the rain, blows the snow
   camera    gfx3d.camera(ex, ey, ez, tx, ty, tz)     eye, then what it looks at
             gfx3d.perspective(fov, near, far)        fov in degrees
   draw      gfx3d.clear(r, g, b)

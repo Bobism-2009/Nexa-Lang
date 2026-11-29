@@ -1448,6 +1448,48 @@ ARGUMENT TYPES
   gfx3d.fog()                    - turn the fog off, and answer 0.
                                    A program that never calls either form
                                    carries none of this
+  gfx3d.weather(kind[, amount])  - the sky's weather: "clear", "cloudy", "rain",
+                                   "storm", "snow" or "fog"; amount 0..255 is how
+                                   much of it (255, the default, is a steady
+                                   rain, a thick fog). 1, or 0 for a kind it
+                                   does not know. Set the sky's colour with
+                                   gfx3d.clear, the sun with gfx3d.light and the
+                                   ambient level as for a clear day, once:
+                                   weather works each frame out from them.
+                                     Cloud greys the sun's colour and takes it
+                                     down to a fifth, raises the ambient level
+                                     toward half (an overcast sky lights from
+                                     everywhere), and turns the clear colour to
+                                     a grey about as bright.
+                                     The distance closes in as fog of that grey
+                                     -- fifteen metres in thick fog or snow --
+                                     unless the program's own gfx3d.fog is the
+                                     nearer.
+                                     Rain is thousands of faint streaks, each
+                                     the path a drop falls in a camera's
+                                     exposure, slanted by the wind and added to
+                                     what is behind it; snow is soft flakes
+                                     falling at a metre a second, swaying and
+                                     drifting. They fill a box around the camera
+                                     that moves with it, but are fixed to the
+                                     world, so walking passes them.
+                                     A storm is heavy rain under a dark sky
+                                     with lightning every few seconds: a bolt in
+                                     the distance, and the scene flashing two or
+                                     three times.
+                                   A change takes a few seconds to arrive, the
+                                   first excepted: weather set before the first
+                                   frame is there from it. gfx3d.light, ambient
+                                   and fog between frames change what weather
+                                   starts from; ambient() reads back weather's.
+                                   Rain and snow fall through roofs: under
+                                   cover, set "cloudy". Vulkan has no fog, so
+                                   there the distance stays clear.
+                                   Costs: rain ~0.6ms a frame, snow ~1.2ms
+  gfx3d.wind(x, z)               - the wind along the ground, metres a second:
+                                   how far rain slants and snow drifts. 1.5, 0.5
+                                   to start with; 0, 0 for still air. A storm
+                                   gusts it
   gfx3d.mirror(x, y, z, nx, ny, nz, w, h)
                                  - a flat mirror, not a shine. (x, y, z) is the
                                    centre of the glass, (nx, ny, nz) is the way

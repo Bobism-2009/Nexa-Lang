@@ -1,0 +1,6 @@
+// gfx3d.wind blows along the ground: x and z, no up.
+#include <std/gfx3d>
+
+fn main() {
+    gfx3d.wind(1.0, 0.0, 2.0);
+}

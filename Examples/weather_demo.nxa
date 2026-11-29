@@ -1,0 +1,123 @@
+// std/gfx3d: a stone courtyard under changing weather.
+//
+//   build: NexaC Examples/weather_demo.nxa -o weather && ./weather
+//          (run from the repo root, or from Examples/, so it finds textures/)
+//   drive: left/right look around, up/down walk,
+//          1 clear, 2 cloudy, 3 rain, 4 storm, 5 snow, 6 fog,
+//          w turns the wind, escape quits
+//
+// gfx3d.weather(kind) is the whole of it: the program sets a blue sky, a
+// warm sun and its own ambient level once, and the weather works each frame
+// out from them -- cloud greys and flattens the light and the sky, rain and
+// snow fill the air around the camera, the distance closes in as fog, and a
+// storm darkens everything and lights it again with lightning. Changing it
+// takes a few seconds to arrive. gfx3d.wind(x, z) slants the rain and blows
+// the snow along.
+#include <std/gfx3d>
+#include <std/io>
+#include <std/math>
+
+fn tex(name: string): int {
+    let t = gfx3d.texture("Examples/textures/" + name);
+    if (t == 0) { t = gfx3d.texture("textures/" + name); }
+    return t;
+}
+
+let WALL = 0;
+let FLOOR = 0;
+let PILLAR = 0;
+let STEP = 0;
+
+fn stone(t: int, size: float, x: float, y: float, z: float, w: float, h: float, d: float): int {
+    gfx3d.use(t, size);
+    gfx3d.box(x, y, z, w, h, d, 255, 255, 255);
+    return 0;
+}
+
+fn tree(x: float, z: float, h: float): int {
+    gfx3d.use(0);
+    gfx3d.cylinder(x, 0.0, z, x, h * 0.45, z, 0.18, 96, 70, 48);
+    gfx3d.cone(x, h * 0.3, z, x, h, z, h * 0.32, 52, 92, 50);
+    gfx3d.cone(x, h * 0.55, z, x, h * 1.15, z, h * 0.24, 60, 104, 56);
+    return 0;
+}
+
+fn courtyard(): int {
+    // The ground, and a paved square in the middle of it.
+    gfx3d.use(0);
+    gfx3d.box(0.0, -0.1, 0.0, 240.0, 0.2, 240.0, 92, 112, 70);
+    stone(FLOOR, 3.0, 0.0, 0.02, 0.0, 24.0, 0.08, 24.0);
+    // A low wall around three sides, with gaps to walk through.
+    stone(WALL, 4.0, -12.5, 0.6, -6.0, 1.0, 1.2, 13.0);
+    stone(WALL, 4.0, -12.5, 0.6, 8.0, 1.0, 1.2, 8.0);
+    stone(WALL, 4.0, 12.5, 0.6, -6.0, 1.0, 1.2, 13.0);
+    stone(WALL, 4.0, 12.5, 0.6, 8.0, 1.0, 1.2, 8.0);
+    stone(WALL, 4.0, -7.0, 0.6, -12.5, 11.0, 1.2, 1.0);
+    stone(WALL, 4.0, 7.0, 0.6, -12.5, 11.0, 1.2, 1.0);
+    // A ring of pillars and the steps of a shrine at the far end.
+    for (i in 0..8) {
+        let a = i * 0.785398;
+        stone(PILLAR, 2.0, math.cos(a) * 7.0, 2.5, math.sin(a) * 7.0 - 1.0, 0.8, 5.0, 0.8);
+    }
+    stone(STEP, 1.0, 0.0, 0.2, -9.0, 8.0, 0.4, 3.0);
+    stone(STEP, 1.0, 0.0, 0.6, -9.5, 6.0, 0.4, 2.0);
+    stone(STEP, 1.0, 0.0, 1.0, -10.0, 4.0, 0.4, 1.0);
+    // Trees beyond the walls, as far as the eye goes in clear air.
+    for (i in 0..24) {
+        let a = i * 0.2618 + 0.1;
+        let r = 20.0 + (i % 5) * 9.0;
+        tree(math.cos(a) * r, math.sin(a) * r, 5.0 + (i % 3) * 1.5);
+    }
+    return 0;
+}
+
+fn main() {
+    gfx3d.antialias(1);
+    if (gfx3d.open("Nexa weather", 960, 640) != 1) {
+        io.println("no 3D window: this platform has no backend yet");
+        return;
+    }
+    WALL = tex("stone_wall.jpg");
+    FLOOR = tex("stone_floor.jpg");
+    PILLAR = tex("stone_pillar.jpg");
+    STEP = tex("stone_step.jpg");
+    if (WALL == 0) { io.println("no textures: run from the repo root or from Examples/"); }
+
+    gfx3d.perspective(62.0, 0.1, 200.0);
+    gfx3d.maxfps(60);
+    gfx3d.light(0.5, 0.8, 0.35, 255, 236, 205);
+    gfx3d.ambient(90);
+    gfx3d.weather("rain");
+    gfx3d.wind(2.0, 0.6);
+    io.println("left/right look, up/down walk, 1 clear 2 cloudy 3 rain 4 storm 5 snow 6 fog, w wind, escape quits");
+
+    let yaw = 0.4;
+    let x = 0.0;
+    let z = 10.0;
+    let windy = 1;
+
+    while (gfx3d.closed() != 1) {
+        gfx3d.poll();
+        if (gfx3d.key("left"))  { yaw = yaw - 0.02; }
+        if (gfx3d.key("right")) { yaw = yaw + 0.02; }
+        if (gfx3d.key("up"))    { x = x + math.sin(yaw) * 0.1; z = z - math.cos(yaw) * 0.1; }
+        if (gfx3d.key("down"))  { x = x - math.sin(yaw) * 0.1; z = z + math.cos(yaw) * 0.1; }
+        if (gfx3d.pressed("1")) { gfx3d.weather("clear"); }
+        if (gfx3d.pressed("2")) { gfx3d.weather("cloudy"); }
+        if (gfx3d.pressed("3")) { gfx3d.weather("rain"); }
+        if (gfx3d.pressed("4")) { gfx3d.weather("storm"); }
+        if (gfx3d.pressed("5")) { gfx3d.weather("snow"); }
+        if (gfx3d.pressed("6")) { gfx3d.weather("fog"); }
+        if (gfx3d.pressed("w")) {
+            windy = 1 - windy;
+            if (windy == 1) { gfx3d.wind(2.0, 0.6); } else { gfx3d.wind(0.0, 0.0); }
+        }
+        if (gfx3d.pressed("escape")) { gfx3d.close(); }
+
+        gfx3d.camera(x, 1.7, z, x + math.sin(yaw) * 10.0, 1.4, z - math.cos(yaw) * 10.0);
+        gfx3d.clear(120, 170, 230);
+        courtyard();
+        gfx3d.present();
+    }
+    gfx3d.close();
+}

@@ -644,6 +644,21 @@ if grep -q 'namespace nexa_vk14' "$WORK/look.cpp"; then
         fi
     done
 fi
+# Weather is a slice of its own: a scene with none carries no drops, no
+# additive blend and no Vulkan pipelines for it; one with weather has the
+# frame's sky worked out in gfx3d.clear and the drops drawn in gfx3d.present,
+# and brings gfx3d.fog's machinery, which it closes the distance in with.
+look_case "no weather" '    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 200, 80, 40);' '__nexa_gfx3d_cube(' '__nexa_g3_wx|pipeAddLine|__nexa_g3_fog_on'
+look_case "weather" '    gfx3d.weather("storm");
+    gfx3d.wind(3.0, 0.0);' '__nexa_g3_wx_frame(&r __nexa_g3_wx_draw(); __nexa_g3_fog_on __nexa_gfx3d_wind(' ''
+if grep -q 'namespace nexa_vk14' "$WORK/look.cpp"; then
+    for sym in 'int addOn = 0;' 'make_pipe(d, d.shVs, d.shFs, 1, 0, 1, 2,' 'pipe = lines ? d.pipeAddLine : d.pipeAddTri;' 'if (blend == 2)'; do
+        if ! grep -qF "$sym" "$WORK/look.cpp"; then
+            echo "FAIL weather on Vulkan: no $sym"
+            fails=$((fails + 1))
+        fi
+    done
+fi
 # Merging is a slice of its own: a program that only loads models carries
 # none of it, one that merges carries the collector and the model it makes.
 look_case "model no merge" '    let m = gfx3d.model("a.obj");
@@ -764,6 +779,9 @@ fi
 expect_emit "texture" '__nexa_gfx3d_texture\("a.png"\)' '    let t = gfx3d.texture("a.png");'
 expect_emit "use"     '__nexa_gfx3d_use\(1\)'            '    gfx3d.use(1);'
 expect_emit "relief"  '__nexa_gfx3d_relief\(2, 0.05\)'   '    gfx3d.relief(2, 0.05);'
+expect_emit "weather"  '__nexa_gfx3d_weather\("rain", 120\)'  '    gfx3d.weather("rain", 120);'
+expect_emit "weather default amount" '__nexa_gfx3d_weather\("snow", -1\.0\)' '    gfx3d.weather("snow");'
+expect_emit "wind"     '__nexa_gfx3d_wind\(2\.0, 0\.5\)'    '    gfx3d.wind(2.0, 0.5);'
 expect_emit "merge"   '__nexa_gfx3d_merge\(\)'           '    gfx3d.merge();'
 expect_emit "merged"  '__nexa_gfx3d_merged\(\)'          '    let m = gfx3d.merged();'
 expect_emit "relief default depth" '__nexa_gfx3d_relief\(2, -1.0\)' '    gfx3d.relief(2);'

@@ -7376,6 +7376,8 @@ private:
         else if (method == "relief") { argc = 1; argcMax = 2; }
         else if (method == "merge" || method == "merged") argc = 0;
         else if (method == "threads") { argc = 0; argcMax = 1; }
+        else if (method == "weather") { argc = 1; argcMax = 2; }
+        else if (method == "wind") argc = 2;
         // Sound. The same names and the same arities as std/gfx, down to which
         // argument may be left off, because it is the same mixer underneath --
         // see soundStackCpp in GfxRuntime.hpp. A program that knows gfx.play
@@ -7434,6 +7436,7 @@ private:
                 " released, typed, wheel, wheel_x, mouse, mouse_x, mouse_y,"
                 " pads, pad, pad_pressed, pad_axis, rumble,"
                 " model, draw, model_tris, texture, use, relief, merge, merged, threads,"
+                " weather, wind,"
                 " shader, use_shader, shader_set, shader_error,"
                 " sound, play, loop, stop, volume,"
                 " audio, sample, audio_queued, audio_flush)", method, "gfx3d."));
@@ -7516,6 +7519,8 @@ private:
             else if (method == "merge") sig = "gfx3d.merge()";
             else if (method == "merged") sig = "gfx3d.merged()";
             else if (method == "threads") sig = "gfx3d.threads() or gfx3d.threads(on)";
+            else if (method == "weather") sig = "gfx3d.weather(kind) or gfx3d.weather(kind, amount)";
+            else if (method == "wind") sig = "gfx3d.wind(x, z)";
             else if (method == "tri") sig = "gfx3d.tri(x1, y1, z1, x2, y2, z2, x3, y3, z3, r, g, b)";
             else if (method == "maxfps") sig = "gfx3d.maxfps(fps)";
             else if (method == "vsync") sig = "gfx3d.vsync() or gfx3d.vsync(on)";

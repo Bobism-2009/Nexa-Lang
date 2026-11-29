@@ -1,0 +1,6 @@
+// gfx3d.weather names the weather: a kind, and how much of it.
+#include <std/gfx3d>
+
+fn main() {
+    gfx3d.weather();
+}

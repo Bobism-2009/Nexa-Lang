@@ -8474,6 +8474,8 @@ private:
             {"merge",       "gfx3d.merge()",                                          ""},
             {"merged",      "gfx3d.merged()",                                         ""},
             {"threads",     "gfx3d.threads([on])",                                    "n"},
+            {"weather",     "gfx3d.weather(kind[, amount])",                          "tn"},
+            {"wind",        "gfx3d.wind(x, z)",                                       "nn"},
             {"shader",      "gfx3d.shader(vertex_path, fragment_path)",               "tt"},
             {"use_shader",  "gfx3d.use_shader(shader)",                               "n"},
             {"shader_set",  "gfx3d.shader_set(shader, name, value)",                  "ntn"},
@@ -14602,6 +14604,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (fn == "use" && e.children.size() == 2) return "__nexa_gfx3d_use_tiled(" + args + ")";
                 if (fn == "relief" && e.children.size() == 1) return "__nexa_gfx3d_relief(" + args + ", -1.0)";
                 if (fn == "threads") return "__nexa_par_threads(" + (e.children.empty() ? std::string("-1") : args) + ")";
+                if (fn == "weather" && e.children.size() == 1) return "__nexa_gfx3d_weather(" + args + ", -1.0)";
                 if (fn == "vignette" && !e.children.empty()) return "__nexa_gfx3d_vignette_set(" + args + ")";
                 if (fn == "grade" && e.children.empty()) return "__nexa_gfx3d_grade_off()";
                 if (fn == "mirror" && e.children.empty()) return "__nexa_gfx3d_mirror_end()";
@@ -15712,6 +15715,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         } else if (fn == "threads") {
             // The same pool as gfx.threads.
             cppUsage.gfxThreads = true;
+        } else if (fn == "weather" || fn == "wind") {
+            // Weather closes the distance in with gfx3d.fog's machinery.
+            cppUsage.gfx3dWeather = true;
+            cppUsage.gfx3dFog = true;
         } else if (fn == "merge" || fn == "merged") {
             // The merged shape is a model, drawn by gfx3d.draw.
             cppUsage.gfx3dMerge = true;
