@@ -95,7 +95,7 @@ def blocks(u, v, rows, widths, rng, stagger=True):
 # --- one stone -----------------------------------------------------------------
 
 def stone(name, n, rows, widths, base, rng, *, stagger=True, tint=0.10, spread=0.14,
-          mortar=0.008, round_=0.05, rough=0.5, strata=0.0, worn=0.0, grime=0.25):
+          mortar=0.008, round_=0.08, rough=0.5, strata=0.0, worn=0.0, grime=0.25):
     """Colour at n square and height at NH square, for one kind of stone."""
     seed = zlib.crc32(name.encode())
 
@@ -162,6 +162,13 @@ def stone(name, n, rows, widths, base, rng, *, stagger=True, tint=0.10, spread=0
         near = np.exp(-np.clip(e, 0, None) / 0.03)
         col *= (1 - grime * 0.45 * near - grime * 0.12 * (1 - rise))[..., None]
         col *= (1 + worn * 0.10 * np.clip(rise - 0.7, 0, 1))[..., None]
+        # The rounded edge falls away from the room's light: shaded in the
+        # picture too, as a photograph of stone is, so a block keeps its shape
+        # where no sun reaches to model it. The lower edge, turned from the
+        # sky, darker than the upper.
+        bevel = np.clip(e / round_, 0, 1) ** 0.7
+        low = np.clip(1 - rise * 2, 0, 1)
+        col *= (0.74 + 0.26 * bevel + 0.08 * (1 - bevel) * (1 - low) - 0.06 * (1 - bevel) * low)[..., None]
         # Mortar: recessed, dusty and darker than the stone, grainy.
         mort = b * np.array([0.74, 0.70, 0.65])
         mort = mort[None, None, :] * (0.80 + 0.35 * grain)[..., None] * (0.9 + 0.2 * cloud)[..., None]
@@ -217,12 +224,12 @@ def main():
     stone('stone_wall', N, 4, (0.28, 0.55), (192, 162, 120), rng, strata=0.6, grime=0.3)
     # Floor: big flagstones, greyer, worn smooth on top.
     stone('stone_floor', N, 2, (0.40, 0.65), (172, 154, 128), rng, tint=0.12, rough=0.3,
-          mortar=0.007, round_=0.06, worn=1.0, grime=0.35)
+          mortar=0.008, round_=0.09, worn=1.0, grime=0.35)
     # Pillars: drums stacked without a stagger, finer limestone.
     stone('stone_pillar', N, 3, (1.0, 1.0), (198, 172, 132), rng, stagger=False, rough=0.3,
           spread=0.08, strata=0.3, grime=0.2)
     # Stair treads: one block per course, heavily worn on the nosing.
-    stone('stone_step', N, 2, (0.5, 0.9), (184, 160, 124), rng, rough=0.45, round_=0.07,
+    stone('stone_step', N, 2, (0.5, 0.9), (184, 160, 124), rng, rough=0.45, round_=0.10,
           worn=1.0, grime=0.3)
     # Ceiling: darker, rougher, sooty toward the joints.
     stone('stone_ceiling', N, 3, (0.3, 0.6), (150, 128, 100), rng, rough=0.6, spread=0.12,

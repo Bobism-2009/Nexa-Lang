@@ -627,6 +627,13 @@ look_case "use plain" '    let t = gfx3d.texture("a.png");
 look_case "shadow no relief" '    gfx3d.shadow();' '__nexa_g3_shadow_recv' 'nexaRelief|uRelief|__nexa_gfx3d_relief'
 look_case "relief" '    let h = gfx3d.texture("h.png");
     gfx3d.relief(h, 0.05);' '__nexa_gfx3d_relief( nexaRelief uRelief __nexa_g3_relief_set __nexa_g3_shadow_recv __nexa_g3_relief_use33 aNrm' ''
+# The legacy receiver reads the height with texture2DGradARB, which only
+# compiles with its extension asked for; without it the whole receiver, and
+# with it every shadow, silently falls away.
+if ! grep -q '"#extension GL_ARB_shader_texture_lod : enable' "$WORK/look.cpp"; then
+    echo "FAIL relief: the legacy receiver does not ask for GL_ARB_shader_texture_lod"
+    fails=$((fails + 1))
+fi
 # Where the source carries the Vulkan renderer (a Windows host), the relief
 # brings its own pipeline and shaders into it.
 if grep -q 'namespace nexa_vk14' "$WORK/look.cpp"; then

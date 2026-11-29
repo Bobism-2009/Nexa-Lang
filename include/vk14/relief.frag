@@ -34,7 +34,7 @@ float nexaSun;
 vec2 nexaDx;
 vec2 nexaDy;
 float nexaH(vec2 q) { return NEXA_GRAD(uRelief, q, nexaDx, nexaDy).r; }
-vec3 nexaK(vec3 n, vec3 l, float s) { return vec3(uAmb * (0.78 + 0.22 * dot(n, uUp))) + (1.0 - uAmb) * max(dot(n, l), 0.0) * s * uLcol; }
+vec3 nexaK(vec3 n, vec3 l, float s) { return vec3(uAmb * (0.62 + 0.38 * dot(n, uUp))) + (1.0 - uAmb) * max(dot(n, l), 0.0) * s * uLcol; }
 void nexaRelief() {
   nexaUv = vUv;
   nexaRelit = vec3(1.0);
@@ -95,7 +95,7 @@ void nexaRelief() {
     }
     lit = 1.0 - smoothstep(0.0, 0.08, block) * near;
   }
-  nexaAo = mix(1.0, mix(0.74, 1.0, smoothstep(0.05, 0.6, h0)), near);
+  nexaAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.05, 0.6, h0)), near);
   nexaRelit = nexaK(Nb, L, lit) / max(nexaK(N, L, 1.0), vec3(0.02)) * nexaAo;
 }
 float nexaSeen(vec2 q, float ref) {

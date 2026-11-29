@@ -45,7 +45,7 @@ float nexaSun;
 vec2 nexaDx;
 vec2 nexaDy;
 float nexaH(vec2 q) { return NEXA_GRAD(uRelief, q, nexaDx, nexaDy).r; }
-vec3 nexaK(vec3 n, vec3 l, float s) { return vec3(uAmb * (0.78 + 0.22 * dot(n, uUp))) + (1.0 - uAmb) * max(dot(n, l), 0.0) * s * uLcol; }
+vec3 nexaK(vec3 n, vec3 l, float s) { return vec3(uAmb * (0.62 + 0.38 * dot(n, uUp))) + (1.0 - uAmb) * max(dot(n, l), 0.0) * s * uLcol; }
 void nexaRelief() {
   nexaUv = UV;
   nexaRelit = vec3(1.0);
@@ -106,7 +106,7 @@ void nexaRelief() {
     }
     lit = 1.0 - smoothstep(0.0, 0.08, block) * near;
   }
-  nexaAo = mix(1.0, mix(0.74, 1.0, smoothstep(0.05, 0.6, h0)), near);
+  nexaAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.05, 0.6, h0)), near);
   nexaRelit = nexaK(Nb, L, lit) / max(nexaK(N, L, 1.0), vec3(0.02)) * nexaAo;
 }
 )GLSL";
@@ -193,17 +193,12 @@ static void __nexa_g3_relief_use33(__nexa_G3Mesh* m, const float* M, unsigned te
 // The mip levels below a texture:)NEXA_RL");
 
     // --- the legacy window: the receiver's shaders, in eye space -------------
-    put(R"NEXA_RL(        "#version 120
-"
-        "uniform sampler2D uShadow;
-"
+    put(R"NEXA_RL(        "#version 120\n"
+        "uniform sampler2D uShadow;\n"
 )NEXA_RL",
-        R"NEXA_RL(        "#version 120
-"
-        "#extension GL_ARB_shader_texture_lod : enable
-"
-        "uniform sampler2D uShadow;
-"
+        R"NEXA_RL(        "#version 120\n"
+        "#extension GL_ARB_shader_texture_lod : enable\n"
+        "uniform sampler2D uShadow;\n"
 )NEXA_RL");
     put(R"NEXA_RL(        "uniform mat4 uLightVP;\n"
 )NEXA_RL",

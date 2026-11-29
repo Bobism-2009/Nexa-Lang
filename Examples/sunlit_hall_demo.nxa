@@ -50,11 +50,11 @@ let RELIEF = 1;
 fn wear(t: int, size: float): int {
     gfx3d.use(t, size);
     if (RELIEF == 0) { gfx3d.relief(0); }
-    else if (t == WALL) { gfx3d.relief(WALL_H, 0.08); }
-    else if (t == FLOOR) { gfx3d.relief(FLOOR_H, 0.06); }
-    else if (t == PILLAR) { gfx3d.relief(PILLAR_H, 0.05); }
-    else if (t == STEP) { gfx3d.relief(STEP_H, 0.04); }
-    else if (t == CEIL) { gfx3d.relief(CEIL_H, 0.08); }
+    else if (t == WALL) { gfx3d.relief(WALL_H, 0.11); }
+    else if (t == FLOOR) { gfx3d.relief(FLOOR_H, 0.08); }
+    else if (t == PILLAR) { gfx3d.relief(PILLAR_H, 0.07); }
+    else if (t == STEP) { gfx3d.relief(STEP_H, 0.06); }
+    else if (t == CEIL) { gfx3d.relief(CEIL_H, 0.11); }
     else if (t == IRON) { gfx3d.relief(IRON_H, 0.01); }
     else { gfx3d.relief(0); }
     return 0;
