@@ -650,15 +650,23 @@ fi
 # and brings gfx3d.fog's machinery, which it closes the distance in with.
 look_case "no weather" '    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 200, 80, 40);' '__nexa_gfx3d_cube(' '__nexa_g3_wx|pipeAddLine|__nexa_g3_fog_on'
 look_case "weather" '    gfx3d.weather("storm");
-    gfx3d.wind(3.0, 0.0);' '__nexa_g3_wx_frame(&r __nexa_g3_wx_draw(); __nexa_g3_fog_on __nexa_gfx3d_wind(' ''
+    gfx3d.wind(3.0, 0.0);' '__nexa_g3_wx_frame(&r __nexa_g3_wx_draw(); __nexa_g3_wx_sky(); __nexa_g3_wx_note(m, M); __nexa_g3_wx_layer( __nexa_g3_fog_on __nexa_gfx3d_wind(' '@SHADOW@|@HAVE_'
 if grep -q 'namespace nexa_vk14' "$WORK/look.cpp"; then
-    for sym in 'int addOn = 0;' 'make_pipe(d, d.shVs, d.shFs, 1, 0, 1, 2,' 'pipe = lines ? d.pipeAddLine : d.pipeAddTri;' 'if (blend == 2)'; do
+    for sym in 'int addOn = 0;' 'make_pipe(d, d.shVs, d.shFs, 1, 0, 1, 2,' 'pipe = lines ? d.pipeAddLine : d.pipeAddTri;' 'if (blend == 2)' 'pipe = d.pipeMulTri;' 'rs.biasEn = 1;'; do
         if ! grep -qF "$sym" "$WORK/look.cpp"; then
             echo "FAIL weather on Vulkan: no $sym"
             fails=$((fails + 1))
         fi
     done
 fi
+# With a shadow, weather sets how dark it is (a storm's barely shows) and
+# draws its own layers without one; and the default window's shadow program
+# applies a fog itself, which a fragment program would otherwise lose.
+look_case "weather shadow" '    gfx3d.weather("rain");
+    gfx3d.shadow();' '__nexa_g3_wx_shdark saved_have uShDark gl_FogFragCoord' 'mix\(1\.0, 0\.42, w\)'
+look_case "fog shadow" '    gfx3d.fog(200, 200, 200, 5.0, 50.0);
+    gfx3d.shadow();' 'gl_FogFragCoord __nexa_g3_shadow_u_fog' '__nexa_g3_wx'
+look_case "shadow no fog" '    gfx3d.shadow();' '__nexa_gfx3d_shadow(' 'gl_FogFragCoord|__nexa_g3_shadow_u_fog'
 # Merging is a slice of its own: a program that only loads models carries
 # none of it, one that merges carries the collector and the model it makes.
 look_case "model no merge" '    let m = gfx3d.model("a.obj");

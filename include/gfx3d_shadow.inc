@@ -1212,4 +1212,30 @@ static void __nexa_gfx3d_present(void) {
         "    __nexa_g3_shadow_copy();\n"
         "    return 0;\n"
         "}\n");
+
+    // A fragment program replaces fixed-function fog, so the default
+    // window's receiver applies gfx3d.fog itself -- from the same fog state,
+    // gl_Fog, that the fixed-function draws read -- and only when the fog is
+    // on. Last, after anything else the receiver does to the colour.
+    if (s.find("static int __nexa_g3_fog_on = 0;") != std::string::npos) {
+        put("        \"  vFace = dot(gl_NormalMatrix * gl_Normal, uToLight);\\n\"\n",
+            "        \"  vFace = dot(gl_NormalMatrix * gl_Normal, uToLight);\\n\"\n"
+            "        \"  gl_FogFragCoord = abs((gl_ModelViewMatrix * gl_Vertex).z);\\n\"\n");
+        put("        \"uniform float uLine;\\n\"\n",
+            "        \"uniform float uLine;\\n\"\n"
+            "        \"uniform float uFogOn;\\n\"\n");
+        put("        \"  gl_FragColor.a = nexaTex().a;\\n\"\n        \"}\\n\";\n",
+            "        \"  gl_FragColor.a = nexaTex().a;\\n\"\n"
+            "        \"  if (uFogOn > 0.5) gl_FragColor.rgb = mix(gl_Fog.color.rgb, gl_FragColor.rgb, clamp((gl_Fog.end - gl_FogFragCoord) * gl_Fog.scale, 0.0, 1.0));\\n\"\n"
+            "        \"}\\n\";\n");
+        put("static int __nexa_g3_shadow_u_to = -1;\n",
+            "static int __nexa_g3_shadow_u_to = -1;\n"
+            "static int __nexa_g3_shadow_u_fog = -1;\n");
+        put("        __nexa_g3_shadow_u_line = loc(__nexa_g3_shadow_recv, \"uLine\");\n",
+            "        __nexa_g3_shadow_u_line = loc(__nexa_g3_shadow_recv, \"uLine\");\n"
+            "        __nexa_g3_shadow_u_fog = loc(__nexa_g3_shadow_recv, \"uFogOn\");\n");
+        put("        if (u1f && __nexa_g3_shadow_u_line >= 0) u1f(__nexa_g3_shadow_u_line, __nexa_g3_shadow_lines ? 1.0f : 0.0f);\n",
+            "        if (u1f && __nexa_g3_shadow_u_line >= 0) u1f(__nexa_g3_shadow_u_line, __nexa_g3_shadow_lines ? 1.0f : 0.0f);\n"
+            "        if (u1f && __nexa_g3_shadow_u_fog >= 0) u1f(__nexa_g3_shadow_u_fog, __nexa_g3_fog_on ? 1.0f : 0.0f);\n");
+    }
 }

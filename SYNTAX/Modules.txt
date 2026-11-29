@@ -1456,36 +1456,47 @@ ARGUMENT TYPES
                                    gfx3d.clear, the sun with gfx3d.light and the
                                    ambient level as for a clear day, once:
                                    weather works each frame out from them.
-                                     Cloud greys the sun's colour and takes it
-                                     down to a fifth, raises the ambient level
-                                     toward half (an overcast sky lights from
-                                     everywhere), and turns the clear colour to
-                                     a grey about as bright.
-                                     The distance closes in as fog of that grey
-                                     -- fifteen metres in thick fog or snow --
-                                     unless the program's own gfx3d.fog is the
-                                     nearer.
-                                     Rain is thousands of faint streaks, each
-                                     the path a drop falls in a camera's
-                                     exposure, slanted by the wind and added to
-                                     what is behind it; snow is soft flakes
-                                     falling at a metre a second, swaying and
-                                     drifting. They fill a box around the camera
-                                     that moves with it, but are fixed to the
-                                     world, so walking passes them.
+                                     The sky is drawn: the clear colour
+                                     overhead, paler to the horizon, with cloud
+                                     drifting on the wind -- scattered on a
+                                     clear day, a grey ceiling in rain, dark in
+                                     a storm -- and the sun where the cloud
+                                     lets it through.
+                                     Cloud greys the sun and takes it down to a
+                                     fifth, raises the ambient level toward
+                                     half, and fades gfx3d.shadow's shadows
+                                     with it. The distance closes in as fog of
+                                     the sky's grey -- fifteen metres in thick
+                                     fog or snow -- unless the program's own
+                                     gfx3d.fog is the nearer.
+                                     The world gets wet in rain: stone darkens,
+                                     flat ground pools, wet surfaces show the
+                                     sky and the sun's glint; it dries in a
+                                     minute after. Snow settles on what faces
+                                     up, in patches and then all over, and
+                                     melts in a couple of minutes once it
+                                     stops. What is under a roof stays dry.
+                                     Rain is thousands of faint streaks slanted
+                                     by the wind, stopping at roofs and
+                                     splashing where they land; snow is soft
+                                     flakes falling at a metre a second,
+                                     swaying and drifting. They fill a box
+                                     around the camera, fixed to the world.
                                      A storm is heavy rain under a dark sky
                                      with lightning every few seconds: a bolt in
-                                     the distance, and the scene flashing two or
-                                     three times.
+                                     the distance and the scene flashing.
                                    A change takes a few seconds to arrive, the
                                    first excepted: weather set before the first
-                                   frame is there from it. gfx3d.light, ambient
-                                   and fog between frames change what weather
-                                   starts from; ambient() reads back weather's.
-                                   Rain and snow fall through roofs: under
-                                   cover, set "cloudy". Vulkan has no fog, so
-                                   there the distance stays clear.
-                                   Costs: rain ~0.6ms a frame, snow ~1.2ms
+                                   frame is there from it, the ground already
+                                   wet or white. gfx3d.light, ambient and fog
+                                   between frames change what weather starts
+                                   from; ambient() reads back weather's.
+                                   Shapes drawn with gfx3d.tri, line3 and grid
+                                   take no wet or snow and give no shelter.
+                                   Vulkan has no fog, so there the distance
+                                   stays clear. Costs, the weather demo at
+                                   960x640: ~0.8ms a frame clear, ~2ms in rain
+                                   or snow
   gfx3d.wind(x, z)               - the wind along the ground, metres a second:
                                    how far rain slants and snow drifts. 1.5, 0.5
                                    to start with; 0, 0 for still air. A storm

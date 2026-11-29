@@ -115,6 +115,13 @@ fn main() {
         if (gfx3d.pressed("escape")) { gfx3d.close(); }
 
         gfx3d.camera(x, 1.7, z, x + math.sin(yaw) * 10.0, 1.4, z - math.cos(yaw) * 10.0);
+        // The sun's picture of the courtyard, for its shadows: sharp on a
+        // clear day, gone as the cloud takes the sun.
+        gfx3d.shadow();
+        gfx3d.clear(0, 0, 0);
+        courtyard();
+        gfx3d.shadow();
+
         gfx3d.clear(120, 170, 230);
         courtyard();
         gfx3d.present();
