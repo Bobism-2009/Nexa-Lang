@@ -35,8 +35,11 @@
 // The work is cut to where it shows: the march down the eye's ray takes 4
 // steps at a wall seen square on and up to 14 along it, and stops where it
 // lands; the march toward the sun runs only on stone the sun faces, and stops
-// once something is in the way; and where one pixel covers more than a few of
-// h's texels the relief fades out, since it is finer than the screen there.
+// once something is in the way. Both marches fade out where one pixel covers
+// more than a few of h's texels: past there what they move is finer than the
+// screen. The bumps' lighting and the dark joints read h's mipmaps instead,
+// so they hold at any distance -- far stone keeps its edges and joints -- and
+// stay on until a whole tile is a few pixels.
 inline std::string gfx3dReliefGlsl(const std::string& grad, const std::string& uv) {
     std::string g = grad + R"GLSL(vec2 nexaUv;
 vec3 nexaRelit;
@@ -63,8 +66,8 @@ void nexaRelief() {
   float nl = dot(N, L);
   nexaSun = smoothstep(0.0, 0.2, nl);
   float foot = max(length(du1 / uRTexel), length(du2 / uRTexel));
+  if (foot > 256.0) return;
   float near = 1.0 - smoothstep(2.5, 5.0, foot);
-  if (near <= 0.0) return;
   vec3 p2 = cross(dp2, N);
   vec3 p1 = cross(N, dp1);
   float D = dot(dp1, p2);
@@ -77,8 +80,9 @@ void nexaRelief() {
   float steps = floor(mix(4.0, 14.0, clamp((1.0 - vn) * 1.25, 0.0, 1.0)));
   float prevF = 0.0;
   float prevD = 1.0 - nexaH(UV);
-  float hitF = 1.0;
+  float hitF = near > 0.0 ? 1.0 : 0.0;
   for (int i = 1; i <= 14; i++) {
+    if (near <= 0.0) break;
     float f = float(i) / steps;
     float d = 1.0 - nexaH(UV + off * f) - f;
     if (d <= 0.0) {
@@ -94,9 +98,9 @@ void nexaRelief() {
   float h0 = nexaH(nexaUv);
   float hx = nexaH(nexaUv + vec2(e.x, 0.0)) - nexaH(nexaUv - vec2(e.x, 0.0));
   float hy = nexaH(nexaUv + vec2(0.0, e.y)) - nexaH(nexaUv - vec2(0.0, e.y));
-  vec3 Nb = normalize(N - uDepth * near * (gu * (hx / (2.0 * e.x)) + gv * (hy / (2.0 * e.y))));
+  vec3 Nb = normalize(N - uDepth * (gu * (hx / (2.0 * e.x)) + gv * (hy / (2.0 * e.y))));
   float lit = 1.0;
-  if (nl > 0.0) {
+  if (nl > 0.0 && near > 0.0) {
     vec2 toL = vec2(dot(gu, L), dot(gv, L)) * (uDepth / max(nl, 0.25)) * (1.0 - h0);
     float block = 0.0;
     for (int i = 1; i <= 6; i++) {
@@ -106,7 +110,7 @@ void nexaRelief() {
     }
     lit = 1.0 - smoothstep(0.0, 0.08, block) * near;
   }
-  nexaAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.05, 0.6, h0)), near);
+  nexaAo = mix(0.62, 1.0, smoothstep(0.05, 0.6, h0));
   nexaRelit = nexaK(Nb, L, lit) / max(nexaK(N, L, 1.0), vec3(0.02)) * nexaAo;
 }
 )GLSL";

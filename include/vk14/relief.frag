@@ -52,8 +52,8 @@ void nexaRelief() {
   float nl = dot(N, L);
   nexaSun = smoothstep(0.0, 0.2, nl);
   float foot = max(length(du1 / uRTexel), length(du2 / uRTexel));
+  if (foot > 256.0) return;
   float near = 1.0 - smoothstep(2.5, 5.0, foot);
-  if (near <= 0.0) return;
   vec3 p2 = cross(dp2, N);
   vec3 p1 = cross(N, dp1);
   float D = dot(dp1, p2);
@@ -66,8 +66,9 @@ void nexaRelief() {
   float steps = floor(mix(4.0, 14.0, clamp((1.0 - vn) * 1.25, 0.0, 1.0)));
   float prevF = 0.0;
   float prevD = 1.0 - nexaH(vUv);
-  float hitF = 1.0;
+  float hitF = near > 0.0 ? 1.0 : 0.0;
   for (int i = 1; i <= 14; i++) {
+    if (near <= 0.0) break;
     float f = float(i) / steps;
     float d = 1.0 - nexaH(vUv + off * f) - f;
     if (d <= 0.0) {
@@ -83,9 +84,9 @@ void nexaRelief() {
   float h0 = nexaH(nexaUv);
   float hx = nexaH(nexaUv + vec2(e.x, 0.0)) - nexaH(nexaUv - vec2(e.x, 0.0));
   float hy = nexaH(nexaUv + vec2(0.0, e.y)) - nexaH(nexaUv - vec2(0.0, e.y));
-  vec3 Nb = normalize(N - uDepth * near * (gu * (hx / (2.0 * e.x)) + gv * (hy / (2.0 * e.y))));
+  vec3 Nb = normalize(N - uDepth * (gu * (hx / (2.0 * e.x)) + gv * (hy / (2.0 * e.y))));
   float lit = 1.0;
-  if (nl > 0.0) {
+  if (nl > 0.0 && near > 0.0) {
     vec2 toL = vec2(dot(gu, L), dot(gv, L)) * (uDepth / max(nl, 0.25)) * (1.0 - h0);
     float block = 0.0;
     for (int i = 1; i <= 6; i++) {
@@ -95,7 +96,7 @@ void nexaRelief() {
     }
     lit = 1.0 - smoothstep(0.0, 0.08, block) * near;
   }
-  nexaAo = mix(1.0, mix(0.62, 1.0, smoothstep(0.05, 0.6, h0)), near);
+  nexaAo = mix(0.62, 1.0, smoothstep(0.05, 0.6, h0));
   nexaRelit = nexaK(Nb, L, lit) / max(nexaK(N, L, 1.0), vec3(0.02)) * nexaAo;
 }
 float nexaSeen(vec2 q, float ref) {
