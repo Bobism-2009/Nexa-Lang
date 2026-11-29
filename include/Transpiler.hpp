@@ -5405,8 +5405,9 @@ private:
                 // are 1/0 or a size, and the draws are statements.
                 if (e.value == "backend" || e.value == "typed" ||
                     e.value == "shader_error") return "string";
-                // An axis reads -1.0 .. 1.0: the one gfx3d call not whole.
-                if (e.value == "pad_axis") return "float";
+                // An axis reads -1.0 .. 1.0, and the ground a height: the
+                // gfx3d calls that are not whole.
+                if (e.value == "pad_axis" || e.value == "ground") return "float";
                 return "int";  // ambient reads back a level; the rest are 1/0 or a size
             case AstNode::Type::UiCall: {
                 const std::string& m = e.value;
@@ -8473,6 +8474,8 @@ private:
             {"relief",      "gfx3d.relief(height[, depth])",                          "nn"},
             {"merge",       "gfx3d.merge()",                                          ""},
             {"merged",      "gfx3d.merged()",                                         ""},
+            {"terrain",     "gfx3d.terrain(height, x, y, z, w, d, rise)",             "nnnnnnn"},
+            {"ground",      "gfx3d.ground(x, z)",                                     "nn"},
             {"threads",     "gfx3d.threads([on])",                                    "n"},
             {"weather",     "gfx3d.weather(kind[, amount])",                          "tn"},
             {"wind",        "gfx3d.wind(x, z)",                                       "nn"},
@@ -10652,7 +10655,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         }
         if (e.type == AstNode::Type::RandomCall) return e.value == "float";
         if (e.type == AstNode::Type::GfxCall) return e.value == "pad_axis";
-        if (e.type == AstNode::Type::Gfx3dCall) return e.value == "pad_axis";
+        if (e.type == AstNode::Type::Gfx3dCall) return e.value == "pad_axis" || e.value == "ground";
         if (e.type == AstNode::Type::ExprVarRef) {
             auto it = varIsFloat.find(e.value);
             return it != varIsFloat.end() && it->second;
@@ -15719,6 +15722,13 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             // Weather closes the distance in with gfx3d.fog's machinery.
             cppUsage.gfx3dWeather = true;
             cppUsage.gfx3dFog = true;
+        } else if (fn == "terrain" || fn == "ground") {
+            // A terrain is a model in the world's coordinates, as a merge
+            // is, built from a texture's pixels.
+            cppUsage.gfx3dTerrain = true;
+            cppUsage.gfx3dMerge = true;
+            cppUsage.gfx3dModel = true;
+            cppUsage.gfx3dTexture = true;
         } else if (fn == "merge" || fn == "merged") {
             // The merged shape is a model, drawn by gfx3d.draw.
             cppUsage.gfx3dMerge = true;

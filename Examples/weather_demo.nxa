@@ -1,4 +1,4 @@
-// std/gfx3d: a stone courtyard under changing weather.
+// std/gfx3d: a stone courtyard in open country, under changing weather.
 //
 //   build: NexaC Examples/weather_demo.nxa -o weather && ./weather
 //          (run from the repo root, or from Examples/, so it finds textures/)
@@ -13,6 +13,12 @@
 // storm darkens everything and lights it again with lightning. Changing it
 // takes a few seconds to arrive. gfx3d.wind(x, z) slants the rain and blows
 // the snow along.
+//
+// The land is gfx3d.terrain, built from a grey height image, and the weather
+// knows its shape: in rain the dips fill into puddles and the pond rises,
+// rings spreading where the drops land, and the stream's channel runs wet;
+// snow gathers in the hollows first. Every stone and the turf wear
+// gfx3d.relief, so the joints are cut in and the grass stands up.
 #include <std/gfx3d>
 #include <std/io>
 #include <std/math>
@@ -27,41 +33,53 @@ let WALL = 0;
 let FLOOR = 0;
 let PILLAR = 0;
 let STEP = 0;
+let WALL_H = 0;
+let FLOOR_H = 0;
+let PILLAR_H = 0;
+let STEP_H = 0;
+let GRASS = 0;
+let GRASS_H = 0;
+let LAND = 0;
 
-fn stone(t: int, size: float, x: float, y: float, z: float, w: float, h: float, d: float): int {
+fn stone(t: int, h: int, size: float, x: float, y: float, z: float, w: float, hh: float, d: float): int {
     gfx3d.use(t, size);
-    gfx3d.box(x, y, z, w, h, d, 255, 255, 255);
+    gfx3d.relief(h, 0.05);
+    gfx3d.box(x, y, z, w, hh, d, 255, 255, 255);
     return 0;
 }
 
 fn tree(x: float, z: float, h: float): int {
+    // Stood on the land, a little sunk into it.
+    let y = gfx3d.ground(x, z) - 0.2;
     gfx3d.use(0);
-    gfx3d.cylinder(x, 0.0, z, x, h * 0.45, z, 0.18, 96, 70, 48);
-    gfx3d.cone(x, h * 0.3, z, x, h, z, h * 0.32, 52, 92, 50);
-    gfx3d.cone(x, h * 0.55, z, x, h * 1.15, z, h * 0.24, 60, 104, 56);
+    gfx3d.cylinder(x, y, z, x, y + h * 0.45, z, 0.18, 96, 70, 48);
+    gfx3d.cone(x, y + h * 0.3, z, x, y + h, z, h * 0.32, 52, 92, 50);
+    gfx3d.cone(x, y + h * 0.55, z, x, y + h * 1.15, z, h * 0.24, 60, 104, 56);
     return 0;
 }
 
 fn courtyard(): int {
-    // The ground, and a paved square in the middle of it.
-    gfx3d.use(0);
-    gfx3d.box(0.0, -0.1, 0.0, 240.0, 0.2, 240.0, 92, 112, 70);
-    stone(FLOOR, 3.0, 0.0, 0.02, 0.0, 24.0, 0.08, 24.0);
+    // The land, turf all over, and a paved square in the middle of it.
+    gfx3d.use(GRASS, 2.5);
+    gfx3d.relief(GRASS_H, 0.04);
+    gfx3d.draw(LAND, 0.0, 0.0, 0.0, 1.0, 255, 255, 255);
+    stone(FLOOR, FLOOR_H, 3.0, 0.0, 0.02, 0.0, 24.0, 0.08, 24.0);
     // A low wall around three sides, with gaps to walk through.
-    stone(WALL, 4.0, -12.5, 0.6, -6.0, 1.0, 1.2, 13.0);
-    stone(WALL, 4.0, -12.5, 0.6, 8.0, 1.0, 1.2, 8.0);
-    stone(WALL, 4.0, 12.5, 0.6, -6.0, 1.0, 1.2, 13.0);
-    stone(WALL, 4.0, 12.5, 0.6, 8.0, 1.0, 1.2, 8.0);
-    stone(WALL, 4.0, -7.0, 0.6, -12.5, 11.0, 1.2, 1.0);
-    stone(WALL, 4.0, 7.0, 0.6, -12.5, 11.0, 1.2, 1.0);
+    stone(WALL, WALL_H, 4.0, -12.5, 0.6, -6.0, 1.0, 1.2, 13.0);
+    stone(WALL, WALL_H, 4.0, -12.5, 0.6, 8.0, 1.0, 1.2, 8.0);
+    stone(WALL, WALL_H, 4.0, 12.5, 0.6, -6.0, 1.0, 1.2, 13.0);
+    stone(WALL, WALL_H, 4.0, 12.5, 0.6, 8.0, 1.0, 1.2, 8.0);
+    stone(WALL, WALL_H, 4.0, -7.0, 0.6, -12.5, 11.0, 1.2, 1.0);
+    stone(WALL, WALL_H, 4.0, 7.0, 0.6, -12.5, 11.0, 1.2, 1.0);
     // A ring of pillars and the steps of a shrine at the far end.
     for (i in 0..8) {
         let a = i * 0.785398;
-        stone(PILLAR, 2.0, math.cos(a) * 7.0, 2.5, math.sin(a) * 7.0 - 1.0, 0.8, 5.0, 0.8);
+        stone(PILLAR, PILLAR_H, 2.0, math.cos(a) * 7.0, 2.5, math.sin(a) * 7.0 - 1.0, 0.8, 5.0, 0.8);
     }
-    stone(STEP, 1.0, 0.0, 0.2, -9.0, 8.0, 0.4, 3.0);
-    stone(STEP, 1.0, 0.0, 0.6, -9.5, 6.0, 0.4, 2.0);
-    stone(STEP, 1.0, 0.0, 1.0, -10.0, 4.0, 0.4, 1.0);
+    stone(STEP, STEP_H, 1.0, 0.0, 0.2, -9.0, 8.0, 0.4, 3.0);
+    stone(STEP, STEP_H, 1.0, 0.0, 0.6, -9.5, 6.0, 0.4, 2.0);
+    stone(STEP, STEP_H, 1.0, 0.0, 1.0, -10.0, 4.0, 0.4, 1.0);
+    gfx3d.relief(0);
     // Trees beyond the walls, as far as the eye goes in clear air.
     for (i in 0..24) {
         let a = i * 0.2618 + 0.1;
@@ -81,7 +99,15 @@ fn main() {
     FLOOR = tex("stone_floor.jpg");
     PILLAR = tex("stone_pillar.jpg");
     STEP = tex("stone_step.jpg");
+    WALL_H = tex("stone_wall_h.jpg");
+    FLOOR_H = tex("stone_floor_h.jpg");
+    PILLAR_H = tex("stone_pillar_h.jpg");
+    STEP_H = tex("stone_step_h.jpg");
+    GRASS = tex("grass.jpg");
+    GRASS_H = tex("grass_h.jpg");
     if (WALL == 0) { io.println("no textures: run from the repo root or from Examples/"); }
+    // 160 metres of land, black 4 m below the courtyard and white 10 m above.
+    LAND = gfx3d.terrain(tex("terrain_h.png"), 0.0, -4.0, 0.0, 160.0, 160.0, 14.0);
 
     gfx3d.perspective(62.0, 0.1, 200.0);
     gfx3d.maxfps(60);
@@ -114,7 +140,10 @@ fn main() {
         }
         if (gfx3d.pressed("escape")) { gfx3d.close(); }
 
-        gfx3d.camera(x, 1.7, z, x + math.sin(yaw) * 10.0, 1.4, z - math.cos(yaw) * 10.0);
+        // Eyes 1.7 m over the ground, wherever the walk goes.
+        let y = gfx3d.ground(x, z);
+        if (y < 0.06) { if (x * x < 144.0 && z * z < 144.0) { y = 0.06; } }
+        gfx3d.camera(x, y + 1.7, z, x + math.sin(yaw) * 10.0, y + 1.4, z - math.cos(yaw) * 10.0);
         // The sun's picture of the courtyard, for its shadows: sharp on a
         // clear day, gone as the cloud takes the sun.
         gfx3d.shadow();

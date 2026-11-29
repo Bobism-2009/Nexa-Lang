@@ -276,6 +276,8 @@ public:
         bool gfx3dMerge = false;
         // gfx3d.weather / wind: rain, snow, cloud, fog and lightning.
         bool gfx3dWeather = false;
+        // gfx3d.terrain / ground: ground from a height image.
+        bool gfx3dTerrain = false;
         // gfx3d.ellipsoid. A squashed sphere, outside the main renderer so a
         // program that only draws round spheres does not carry it.
         bool gfx3dEllipsoid = false;
@@ -2487,7 +2489,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             {
                 std::string g3 = gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
                                                  usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
-                if (usage.gfx3dWeather) gfx3dApplyWeather(g3);
+                if (usage.gfx3dWeather) gfx3dApplyWeather(g3, usage.gfx3dTerrain);
                 if (wantPar) gfx3dApplyThreads(g3);
                 out += g3;
             }
@@ -2511,6 +2513,9 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
                 out += gfxReadFileCpp();
                 out += gfxImageDecoderCpp();
                 out += gfx3dTextureCpp();
+                // After the textures, whose pixels it reads, and the models,
+                // whose table its mesh goes in.
+                if (usage.gfx3dTerrain) out += gfx3dTerrainCpp();
             }
             // std/gfx drawn over the 3D window. The bridge needs both runtimes
             // in front of it -- gfx's framebuffer and gfx3d's GL table -- so it

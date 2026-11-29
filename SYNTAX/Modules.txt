@@ -1476,6 +1476,21 @@ ARGUMENT TYPES
                                      up, in patches and then all over, and
                                      melts in a couple of minutes once it
                                      stops. What is under a roof stays dry.
+                                     On a gfx3d.terrain the ground's own shape
+                                     decides: its hollows fill with standing
+                                     water as the rain goes on -- a sheet that
+                                     mirrors the sky, ruffled by the wind,
+                                     rings spreading where the drops land --
+                                     and drain after; the channels the hill
+                                     drains down run wet; snow gathers in the
+                                     dips first and lies thinnest on crests.
+                                     On gfx3d.relief stone the weather reaches
+                                     into the height image: rain stands in the
+                                     joints, dark and mirroring, and wet faces
+                                     catch the sun on every bump; snow fills
+                                     the joints before it covers the faces.
+                                     Only where the sky reaches them, and not
+                                     on Vulkan.
                                      Rain is thousands of faint streaks slanted
                                      by the wind, stopping at roofs and
                                      splashing where they land; snow is soft
@@ -1494,9 +1509,12 @@ ARGUMENT TYPES
                                    Shapes drawn with gfx3d.tri, line3 and grid
                                    take no wet or snow and give no shelter.
                                    Vulkan has no fog, so there the distance
-                                   stays clear. Costs, the weather demo at
-                                   960x640: ~0.8ms a frame clear, ~2ms in rain
-                                   or snow
+                                   stays clear. Costs, the weather demo (a
+                                   terrain, relief stone) at 960x640: ~0.1ms
+                                   a frame clear, ~1.6-1.9ms in rain or snow;
+                                   more for a frame where what is drawn has
+                                   moved, when its map of the world is made
+                                   again
   gfx3d.wind(x, z)               - the wind along the ground, metres a second:
                                    how far rain slants and snow drifts. 1.5, 0.5
                                    to start with; 0, 0 for still air. A storm
@@ -1996,6 +2014,34 @@ ARGUMENT TYPES
                                    image repeats every size world units. Best
                                    for flat-faced shapes; one draw where there
                                    were many. Build after gfx3d.open
+  gfx3d.terrain(h, x, y, z, w, d, rise)
+                                 - ground made from the height image h (a
+                                   gfx3d.texture, grey), as a model handle (0
+                                   if h is no image). It covers w by d world
+                                   units centred on (x, z): black is at height
+                                   y, white rise above it. Up to 129 points a
+                                   side are taken from the image (a 257-pixel
+                                   image gives 128 cells each way), smoothed a
+                                   little so an 8-bit image's steps do not
+                                   show, and lit with smooth normals.
+                                   gfx3d.draw(t, 0, 0, 0, 1.0, r, g, b) draws
+                                   it where it was built, as a gfx3d.merged
+                                   model is; it wears a gfx3d.use texture by
+                                   world position, so gfx3d.use(t, size)
+                                   repeats it every size units over hill and
+                                   valley alike, and takes gfx3d.relief and
+                                   gfx3d.shadow like any shape. It is drawn
+                                   from above only. Its shape is worked out
+                                   once for gfx3d.weather: where water would
+                                   stand (each hollow filled to the point it
+                                   would spill), which way it would run, and
+                                   how far each point lies below the ground
+                                   around it. No window is needed to build one
+  gfx3d.ground(x, z)             - the height of the newest terrain under
+                                   (x, z), on the triangles it is drawn with,
+                                   so what is set there stands on it; 0 where
+                                   no terrain is. For walking a camera over
+                                   the land and planting things on it
   A shape wearing a texture takes gfx3d.shadow's shadow like any other on
   the OpenGL windows and in the browser.
   gfx3d.sound(path)              - load a WAV file; handle, or 0

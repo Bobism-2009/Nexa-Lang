@@ -1,0 +1,6 @@
+// gfx3d.ground asks about a point on the ground: x and z, no height.
+#include <std/gfx3d>
+
+fn main() {
+    let y = gfx3d.ground(1.0, 2.0, 3.0);
+}

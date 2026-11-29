@@ -677,6 +677,20 @@ look_case "merge" '    gfx3d.merge();
     gfx3d.draw(m, 0.0, 0.0, 0.0, 1.0, 255, 255, 255);' '__nexa_g3_merge_add __nexa_gfx3d_merged( __nexa_g3_merging mm.world' ''
 look_case "use tiled" '    let t = gfx3d.texture("a.png");
     gfx3d.use(t, 2.0);' '__nexa_gfx3d_use_tiled( __nexa_g3_uv_for(m) __nexa_g3_uvmode 0x84FE' ''
+# A terrain is a slice of its own, a world model as a merge is. Weather
+# without one carries none of its water; with one, the water stands in its
+# hollows and the layer reads its shape. Weather with a relief takes the
+# weather into the stone's joints, and leaves no mark behind in either case.
+look_case "weather no terrain" '    gfx3d.weather("rain");' '__nexa_g3_wx_layer(' '__nexa_g3_tr_|__nexa_g3_wx_water|@TR_|@RL_|nexaWx|__nexa_gfx3d_terrain'
+look_case "terrain" '    let h = gfx3d.texture("h.png");
+    let t = gfx3d.terrain(h, 0.0, -2.0, 0.0, 100.0, 100.0, 8.0);
+    let y = gfx3d.ground(1.0, 2.0);' '__nexa_gfx3d_terrain( __nexa_gfx3d_ground( __nexa_g3_tr_water_ways mm.world' '__nexa_g3_wx'
+look_case "terrain weather" '    let h = gfx3d.texture("h.png");
+    let t = gfx3d.terrain(h, 0.0, -2.0, 0.0, 100.0, 100.0, 8.0);
+    gfx3d.weather("rain");' '__nexa_g3_wx_water( __nexa_g3_tr_at( __nexa_g3_tr_sheets( __nexa_g3_tr_seen(r.m)' '@TR_|@RL_|nexaWx'
+look_case "relief weather" '    let h = gfx3d.texture("h.png");
+    gfx3d.relief(h, 0.05);
+    gfx3d.weather("snow");' 'nexaWx( nexaWxOpen __nexa_g3_wx_relief_gl( __nexa_g3_wx_grid_px(); uWxGrid' '@TR_|@RL_|__nexa_g3_tr_'
 
 # The parser, over files written for it. Needs a C++ compiler but no display:
 # loading a model opens no window, deliberately, so that a program can have its
@@ -792,6 +806,8 @@ expect_emit "weather default amount" '__nexa_gfx3d_weather\("snow", -1\.0\)' '  
 expect_emit "wind"     '__nexa_gfx3d_wind\(2\.0, 0\.5\)'    '    gfx3d.wind(2.0, 0.5);'
 expect_emit "merge"   '__nexa_gfx3d_merge\(\)'           '    gfx3d.merge();'
 expect_emit "merged"  '__nexa_gfx3d_merged\(\)'          '    let m = gfx3d.merged();'
+expect_emit "terrain" '__nexa_gfx3d_terrain\(1, 0\.0, -2\.0, 0\.0, 100\.0, 80\.0, 8\.0\)' '    let t = gfx3d.terrain(1, 0.0, -2.0, 0.0, 100.0, 80.0, 8.0);'
+expect_emit "ground"  '__nexa_gfx3d_ground\(1\.5, 2\.0\)' '    let y = gfx3d.ground(1.5, 2.0);'
 expect_emit "relief default depth" '__nexa_gfx3d_relief\(2, -1.0\)' '    gfx3d.relief(2);'
 
 printf '#include <std/gfx3d>\nfn main() {\n    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 255, 0, 0);\n}\n' > "$WORK/notex.nxa"
@@ -850,6 +866,53 @@ if "$NEXAC" "$WORK/tex.nxa" -o "$WORK/tex/tex" > "$WORK/tex.log" 2>&1; then
     fi
 else
     echo "skip texture load: could not build (no C++ toolchain)"
+    skips=$((skips + 1))
+fi
+
+# A terrain needs no window: it is built from the image's pixels, and
+# gfx3d.ground reads the same triangles back -- the weather demo's land is
+# level under its courtyard, low in its pond, and nothing off its edge.
+cp "$SUITE/../Examples/textures/terrain_h.png" "$WORK/tex/land.png"
+cat > "$WORK/land.nxa" <<'NXA'
+#include <std/gfx3d>
+#include <std/io>
+
+fn main() {
+    let h: int = gfx3d.texture("land.png");
+    let t: int = gfx3d.terrain(h, 0.0, -4.0, 0.0, 160.0, 160.0, 14.0);
+    if (t > 0) { io.println("built"); }
+    io.println("none=" + gfx3d.terrain(0, 0.0, 0.0, 0.0, 10.0, 10.0, 1.0));
+    let yard = gfx3d.ground(0.0, 0.0);
+    if (yard > -0.1 && yard < 0.1) { io.println("yard level"); }
+    let pond = gfx3d.ground(-24.0, 10.0);
+    if (pond < -1.5) { io.println("pond low"); }
+    let off = gfx3d.ground(500.0, 0.0);
+    if (off == 0.0) { io.println("off the edge"); }
+}
+NXA
+cat > "$WORK/tex/land.expected" <<'EXP'
+built
+none=0
+yard level
+pond low
+off the edge
+EXP
+if "$NEXAC" "$WORK/land.nxa" -o "$WORK/tex/land" > "$WORK/land.log" 2>&1; then
+    lbin="$WORK/tex/land"
+    [ -x "$lbin" ] || lbin="$WORK/tex/land.exe"
+    if (cd "$WORK/tex" && "$lbin" > "$WORK/tex/land.raw" 2>&1); then
+        if ! diff -u --strip-trailing-cr "$WORK/tex/land.expected" "$WORK/tex/land.raw" > "$WORK/tex/land.diff" 2>&1; then
+            echo "FAIL terrain: output moved"
+            sed 's/^/  /' "$WORK/tex/land.diff"
+            fails=$((fails + 1))
+        fi
+    else
+        echo "FAIL terrain: the program did not run"
+        sed 's/^/  /' "$WORK/tex/land.raw"
+        fails=$((fails + 1))
+    fi
+else
+    echo "skip terrain: could not build (no C++ toolchain)"
     skips=$((skips + 1))
 fi
 

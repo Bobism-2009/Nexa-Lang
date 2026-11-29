@@ -7375,6 +7375,8 @@ private:
         else if (method == "vignette") { argc = 0; argcMax = 1; }
         else if (method == "relief") { argc = 1; argcMax = 2; }
         else if (method == "merge" || method == "merged") argc = 0;
+        else if (method == "terrain") argc = 7;
+        else if (method == "ground") argc = 2;
         else if (method == "threads") { argc = 0; argcMax = 1; }
         else if (method == "weather") { argc = 1; argcMax = 2; }
         else if (method == "wind") argc = 2;
@@ -7436,7 +7438,7 @@ private:
                 " released, typed, wheel, wheel_x, mouse, mouse_x, mouse_y,"
                 " pads, pad, pad_pressed, pad_axis, rumble,"
                 " model, draw, model_tris, texture, use, relief, merge, merged, threads,"
-                " weather, wind,"
+                " weather, wind, terrain, ground,"
                 " shader, use_shader, shader_set, shader_error,"
                 " sound, play, loop, stop, volume,"
                 " audio, sample, audio_queued, audio_flush)", method, "gfx3d."));
@@ -7518,6 +7520,8 @@ private:
             else if (method == "relief") sig = "gfx3d.relief(height, depth) or gfx3d.relief(0)";
             else if (method == "merge") sig = "gfx3d.merge()";
             else if (method == "merged") sig = "gfx3d.merged()";
+            else if (method == "terrain") sig = "gfx3d.terrain(height, x, y, z, w, d, rise)";
+            else if (method == "ground") sig = "gfx3d.ground(x, z)";
             else if (method == "threads") sig = "gfx3d.threads() or gfx3d.threads(on)";
             else if (method == "weather") sig = "gfx3d.weather(kind) or gfx3d.weather(kind, amount)";
             else if (method == "wind") sig = "gfx3d.wind(x, z)";

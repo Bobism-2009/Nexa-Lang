@@ -41,7 +41,7 @@
 //               swaying, drifting and settling. Both fill a box around the
 //               camera that follows it, fixed to the world.
 //
-inline void gfx3dApplyWeather(std::string& s) {
+inline void gfx3dApplyWeather(std::string& s, bool terrain) {
     auto put = [&](const std::string& from, const std::string& to) {
         const size_t at = s.find(from);
         if (at != std::string::npos) s.replace(at, from.size(), to);
@@ -200,6 +200,8 @@ inline void gfx3dApplyWeather(std::string& s) {
     // around the camera: what rain stops at, and what shelters what is under.
     float grid[64 * 64];
     float grid_x = 0.0f, grid_z = 0.0f;   // its corner
+    float grid_y = 0.0f;                  // the metre the camera was in
+    unsigned sig = 0;                     // what it was made from
     int grid_ok = 0;
     std::vector<float> lay;    // the surface layer's corners (see __nexa_g3_wx_corner)
 };
@@ -473,7 +475,7 @@ static void __nexa_g3_wx_blend(int mode) {
 static void __nexa_g3_wx_note(const __nexa_G3Mesh& m, const float* M) {
     __nexa_G3Wx& x = __nexa_g3_wx;
     if (!x.set || @SHADOW@) return;
-    if (m.pos.size() < 9 || m.pos.size() > 3 * 30000 || x.recs.size() >= 4096) return;
+    if (m.pos.size() < 9 || m.pos.size() > 3 * @TR_MAXV@ || x.recs.size() >= 4096) return;
     __nexa_G3Wx::Rec r;
     r.m = &m;
     for (int i = 0; i < 16; i++) r.M[i] = M[i];
@@ -668,13 +670,30 @@ static float __nexa_g3_wx_top(float px, float pz) {
 // The shapes of the frame, in the world, and the height map of their tops.
 static void __nexa_g3_wx_world(void) {
     __nexa_G3Wx& x = __nexa_g3_wx;
-    x.tris.clear();
     const float ex = __nexa_g3.eye[0], ez = __nexa_g3.eye[2];
+    // What was drawn, and where, as one number: the same shapes in the same
+    // places as last frame, with the camera in the same metre, leave the
+    // triangles and the map as they were.
+    unsigned sig = 2166136261u;
+    for (const __nexa_G3Wx::Rec& r : x.recs) {
+        unsigned w[17];
+        std::memcpy(w, r.M, sizeof(r.M));
+        const size_t pm = (size_t)r.m;
+        w[16] = (unsigned)pm ^ (unsigned)(pm >> 16);
+        for (int k = 0; k < 17; k++) { sig ^= w[k]; sig *= 16777619u; }
+    }
+    const float ey1 = std::floor(__nexa_g3.eye[1]);
+    if (x.grid_ok && sig == x.sig && std::floor(ex) - 16.0f == x.grid_x && std::floor(ez) - 16.0f == x.grid_z && ey1 == x.grid_y) return;
+    x.sig = sig;
+    x.grid_y = ey1;
+    x.tris.clear();
     x.grid_x = std::floor(ex) - 16.0f;
     x.grid_z = std::floor(ez) - 16.0f;
     for (int i = 0; i < 64 * 64; i++) x.grid[i] = -1e30f;
     x.grid_ok = 1;
+    @TR_FRAME@
     for (const __nexa_G3Wx::Rec& r : x.recs) {
+        @TR_SEEN@
         const float* M = r.M;
         const std::vector<float>& P = r.m->pos;
         const float det = M[0] * (M[5] * M[10] - M[6] * M[9]) - M[4] * (M[1] * M[10] - M[2] * M[9]) + M[8] * (M[1] * M[6] - M[2] * M[5]);
@@ -721,6 +740,7 @@ static void __nexa_g3_wx_world(void) {
             }
         }
     }
+    @RL_GRID@
 }
 
 // One corner of the surface layer, the part of it that does not depend on
@@ -738,24 +758,26 @@ static void __nexa_g3_wx_corner(float px, float py, float pz, float nx, float ny
     }
     const float up = ny;
     const float n1 = __nexa_g3_wx_fbm(px * 0.33f, pz * 0.33f, 3);
+    @TR_CORNER@
     // Snow, on what faces up: patches first, then all of it.
     float snow = 0.0f;
     if (x.cover > 0.0f && up > 0.3f) {
         const float s = up < 0.75f ? (up - 0.3f) / 0.45f : 1.0f;
-        float pat = (x.cover * 1.45f - (1.0f - n1) * 0.85f) * 3.0f;
+        float pat = (x.cover * 1.45f - (1.0f - n1@TR_SNOW@) * 0.85f) * 3.0f;
         pat = pat < 0.0f ? 0.0f : (pat > 1.0f ? 1.0f : pat);
         snow = s * pat * open;
     }
     // Wet: everything the rain reaches, flat ground the most; and in the low
     // places of flat ground, standing water.
     const float wetness = x.wet * open * (1.0f - snow);
-    const float wet = wetness * (0.6f + 0.4f * (up > 0.0f ? up : 0.0f));
+    const float wet = wetness * (0.6f + 0.4f * (up > 0.0f ? up : 0.0f))@TR_WET@;
     float pool = 0.0f;
     if (up > 0.93f && wetness > 0.25f) {
         pool = (n1 - (0.8f - 0.14f * wetness)) / 0.05f;
         pool = pool < 0.0f ? 0.0f : (pool > 1.0f ? 1.0f : pool);
         pool *= (wetness - 0.25f) / 0.75f;
     }
+    @TR_POOL@
     // Snow takes the light as a white surface does, a little blue in shade.
     float L[3] = { __nexa_g3_lx, __nexa_g3_ly, __nexa_g3_lz };
     const float ll = std::sqrt(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]);
@@ -775,7 +797,7 @@ static void __nexa_g3_wx_corner(float px, float py, float pz, float nx, float ny
 // layer's patches, puddles and reflections to show, finer near the camera.
 static void __nexa_g3_wx_cut(const float* a, const float* b, const float* c, const float* n, float reach, float least, int depth) {
     __nexa_G3Wx& x = __nexa_g3_wx;
-    if (x.lay.size() > 12 * 60000) return;
+    if (x.lay.size() > 12 * @TR_MAXL@) return;
     const float ex = __nexa_g3.eye[0], ey = __nexa_g3.eye[1], ez = __nexa_g3.eye[2];
     const float ab = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
     const float bc = (b[0] - c[0]) * (b[0] - c[0]) + (b[1] - c[1]) * (b[1] - c[1]) + (b[2] - c[2]) * (b[2] - c[2]);
@@ -819,15 +841,8 @@ static void __nexa_g3_wx_layer(float reach) {
     __nexa_G3Wx& x = __nexa_g3_wx;
     if (x.wet < 0.01f && x.cover < 0.01f) return;
     const float ex = __nexa_g3.eye[0], ey = __nexa_g3.eye[1], ez = __nexa_g3.eye[2];
-    // What the layer lies on, as one number.
-    unsigned sig = 2166136261u;
-    for (const __nexa_G3Wx::Rec& r : x.recs) {
-        unsigned w[17];
-        std::memcpy(w, r.M, sizeof(r.M));
-        const size_t pm = (size_t)r.m;
-        w[16] = (unsigned)pm ^ (unsigned)(pm >> 16);
-        for (int k = 0; k < 17; k++) { sig ^= w[k]; sig *= 16777619u; }
-    }
+    // What the layer lies on, as one number (worked out by the world).
+    const unsigned sig = x.sig;
     static unsigned last_sig = 0;
     static float last_eye[3] = { 1e30f, 0.0f, 0.0f };
     static float last_wet = -1.0f, last_cover = -1.0f, last_amb = -1.0f, last_lr = -1.0f, last_reach = -1.0f;
@@ -876,6 +891,10 @@ static void __nexa_g3_wx_layer(float reach) {
             const float* v0 = x.lay.data() + t * 12;
             // Faces turned away are not seen.
             if ((ex - v0[0]) * v0[3] + (ey - v0[1]) * v0[4] + (ez - v0[2]) * v0[5] <= 0.0f) continue;
+            // A piece that would change nothing -- faded out toward the
+            // layer's reach, or dry -- is left out.
+            float tm[18], ta[18];
+            float change = 0.0f;
             for (int k = 0; k < 3; k++) {
                 const float* v = v0 + k * 12;
                 float vx = ex - v[0], vy = ey - v[1], vz = ez - v[2];
@@ -914,9 +933,13 @@ static void __nexa_g3_wx_layer(float reach) {
                 const float m255 = mul * 255.0f, a255 = fa * 255.0f;
                 const float mv[6] = { v[0], v[1], v[2], m255, m255, m255 };
                 const float av[6] = { v[0], v[1], v[2], add[0] * a255, add[1] * a255, add[2] * a255 };
-                mulv.insert(mulv.end(), mv, mv + 6);
-                addv.insert(addv.end(), av, av + 6);
+                for (int q = 0; q < 6; q++) { tm[k * 6 + q] = mv[q]; ta[k * 6 + q] = av[q]; }
+                const float c = (255.0f - m255) + av[3] + av[4] + av[5];
+                change = c > change ? c : change;
             }
+            if (change < 1.0f) continue;
+            mulv.insert(mulv.end(), tm, tm + 18);
+            addv.insert(addv.end(), ta, ta + 18);
         }
     }
     for (int pass = 0; pass < 2; pass++) {
@@ -932,7 +955,7 @@ static void __nexa_g3_wx_layer(float reach) {
     __nexa_g3_wx_blend(0);
 }
 
-// From gfx3d.present, over the finished scene: the surfaces as the weather
+@TR_FUNCS@// From gfx3d.present, over the finished scene: the surfaces as the weather
 // has left them, the rain or snow -- stopping at whatever is over it, and
 // rain splashing where it lands -- and a bolt.
 static void __nexa_g3_wx_draw(void) {
@@ -948,6 +971,7 @@ static void __nexa_g3_wx_draw(void) {
     float layer_reach = x.fog_end > 0.0f ? x.fog_end * 1.05f : 60.0f;
     if (layer_reach > 60.0f) layer_reach = 60.0f;
     __nexa_g3_wx_layer(layer_reach);
+    @TR_WATER@
 
     const float ex = __nexa_g3.eye[0], ey = __nexa_g3.eye[1], ez = __nexa_g3.eye[2];
     const float H = 16.0f, S = 2.0f * H, below = 6.0f, SY = 22.0f;
@@ -979,6 +1003,7 @@ static void __nexa_g3_wx_draw(void) {
                 // fell on, a splash -- a few drops thrown up and out.
                 const float since = (top - py) / speed;
                 if (since > 0.09f || top < ey - below) continue;
+                @TR_SPLASH@
                 const float k = 1.0f - since / 0.09f;
                 const float c = c0 * 2.2f * k;
                 const float sz = 0.04f + 0.08f * (1.0f - k);
@@ -1064,6 +1089,202 @@ static void __nexa_gfx3d_clear(int r, int g, int b) {
     fill("@HAVE_OFF@", haveOff);
     fill("@HAVE_ON@", haveOn);
     fill("@SHDARK@", shadow ? "__nexa_g3_wx_shdark = d_;" : "(void)d_;");
+    // A gfx3d.terrain is ground whose shape is known: water stands in its
+    // hollows and runs down its channels, and snow gathers in its dips. Its
+    // marks go, line and all, from a program without one.
+    auto line = [&](const std::string& mark, const std::string& with) {
+        const size_t at = wx.find(mark);
+        if (at == std::string::npos) return;
+        if (terrain) { wx.replace(at, mark.size(), with); return; }
+        const size_t b = wx.rfind('\n', at) + 1;
+        wx.erase(b, wx.find('\n', at) + 1 - b);
+    };
+    // A relief's stone takes the weather into its joints (see
+    // gfx3d_weather_relief.inc); without one the map's line goes.
+    if (s.find("static int __nexa_g3_relief_cur = 0;") != std::string::npos) gfx3dApplyWeatherRelief(s, wx);
+    line("@RL_GRID@", "");
+    line("@TR_FRAME@", "__nexa_g3_tr_frame();");
+    line("@TR_SEEN@", "__nexa_g3_tr_seen(r.m);");
+    line("@TR_CORNER@",
+         "// On a terrain: how far below the ground around it (snow gathers\n"
+         "    // there first), how much drains across it, and the water over it.\n"
+         "    float tr_hol = 0.0f, tr_flo = 0.0f, tr_dep = 0.0f;\n"
+         "    const int tr_on = __nexa_g3_tr_at(px, py, pz, x.wet, &tr_hol, &tr_flo, &tr_dep);");
+    line("@TR_POOL@",
+         "// A channel the hill drains down runs with water in a long rain;\n"
+         "    // its puddles are the sheets in its hollows, not the noise's.\n"
+         "    if (tr_on) {\n"
+         "        float ch = (tr_flo - 0.25f) / 0.6f;\n"
+         "        ch = ch < 0.0f ? 0.0f : (ch > 1.0f ? 1.0f : ch);\n"
+         "        float rw = (wetness - 0.35f) / 0.5f;\n"
+         "        rw = rw < 0.0f ? 0.0f : (rw > 1.0f ? 1.0f : rw);\n"
+         "        const float run = ch * rw * (up > 0.6f ? 1.0f : 0.0f);\n"
+         "        pool = tr_dep > 0.01f ? 0.0f : run;\n"
+         "    }");
+    line("@TR_SPLASH@", "if (__nexa_g3_tr_level(px, pz, x.wet) > -1e29f) continue;   // into water: a ring, not a splash");
+    line("@TR_WATER@", "__nexa_g3_wx_water(layer_reach);");
+    fill("@TR_SNOW@", terrain ? " - (tr_on ? 1.6f * tr_hol : 0.0f)" : "");
+    // A terrain is one mesh of up to 128 by 128 cells.
+    fill("@TR_MAXV@", terrain ? "100000" : "30000");
+    // And the layer over it as far as the eye goes: more corners.
+    fill("@TR_MAXL@", terrain ? "240000" : "60000");
+    fill("@TR_WET@", terrain ? " * (tr_on ? 1.0f + 0.5f * tr_flo : 1.0f)" : "");
+    {
+        const size_t at = wx.find("@TR_FUNCS@");
+        if (at != std::string::npos) wx.replace(at, 10, terrain ? std::string(R"NEXA_WT(// Standing water on a gfx3d.terrain: a sheet over each hollow at the level
+// the rain has filled it to, laid over the ground as the layer is --
+// multiplied in, the ground under it darker and browner the deeper it is,
+// and added, the sky and the sun mirrored in it the more the more glancing
+// the view, broken by the wind's ripples -- and, while it rains, rings
+// spreading where drops land in it. The sheets are found again when the
+// camera has gone a metre and a half or the water has risen or fallen.
+static void __nexa_g3_wx_water(float reach) {
+    __nexa_G3Wx& x = __nexa_g3_wx;
+    const float show = 1.0f - x.cover;
+    if (x.wet < 0.2f || show < 0.02f) return;
+    const float ex = __nexa_g3.eye[0], ey = __nexa_g3.eye[1], ez = __nexa_g3.eye[2];
+    static std::vector<float> sheet, mulv, addv;
+    static float last_eye[3] = { 1e30f, 0.0f, 0.0f };
+    static float last_wet = -1.0f, last_reach = -1.0f;
+    static unsigned last_seen = 0;
+    const unsigned seen = __nexa_g3_tr_seen_sig();
+    const float mdx = ex - last_eye[0], mdz = ez - last_eye[2];
+    int fresh = 0;
+    if (mdx * mdx + mdz * mdz > 2.25f || std::fabs(x.wet - last_wet) > 0.01f || std::fabs(reach - last_reach) > 2.0f || seen != last_seen) {
+        fresh = 1;
+        last_eye[0] = ex; last_eye[1] = ey; last_eye[2] = ez;
+        last_wet = x.wet; last_reach = reach; last_seen = seen;
+        __nexa_g3_tr_sheets(ex, ez, reach + 2.0f, x.wet, sheet);
+    }
+    const size_t nv = sheet.size() / 4;
+    float L[3] = { __nexa_g3_lx, __nexa_g3_ly, __nexa_g3_lz };
+    const float ll = std::sqrt(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]);
+    if (ll > 1e-6f) { L[0] /= ll; L[1] /= ll; L[2] /= ll; }
+    const float rain = x.now[0];
+    const float flash = 1.0f + 2.0f * x.flash;
+    // The ripples drift slowly: their light is worked out twenty times a
+    // second, or when the eye or the sheets have moved.
+    static float shade_t = -1e30f;
+    static float shade_eye[3] = { 1e30f, 0.0f, 0.0f };
+    static size_t shade_n = (size_t)-1;
+    const float sdx = ex - shade_eye[0], sdy = ey - shade_eye[1], sdz = ez - shade_eye[2];
+    const int reshade = fresh || nv != shade_n || x.t - shade_t > 0.05f || x.t < shade_t ||
+                        sdx * sdx + sdy * sdy + sdz * sdz > 0.01f || x.flash > 0.01f;
+    if (nv) {
+        if (reshade) {
+            shade_n = nv; shade_t = x.t;
+            shade_eye[0] = ex; shade_eye[1] = ey; shade_eye[2] = ez;
+            mulv.clear(); addv.clear();
+            // The wind's ripples: the surface tilted a little this way and that,
+            // the pattern drifting downwind; rougher in rain and in a storm.
+            const float rough = 0.05f + 0.08f * rain + 0.1f * x.now[4];
+            const float drift_x = x.wind_x * 0.35f * x.t, drift_z = x.wind_z * 0.35f * x.t;
+            for (size_t i = 0; i < nv; i++) {
+                const float* v = sheet.data() + i * 4;
+                float vx = ex - v[0], vy = ey - v[1], vz = ez - v[2];
+                const float d = std::sqrt(vx * vx + vy * vy + vz * vz);
+                if (d > 1e-6f) { vx /= d; vy /= d; vz /= d; }
+                float fa = 1.0f - d / reach;
+                fa = fa < 0.0f ? 0.0f : (fa > 1.0f ? 1.0f : fa);
+                fa = fa * fa * (3.0f - 2.0f * fa) * show;
+                float dd = v[3] / 0.1f;
+                dd = dd < 0.0f ? 0.0f : (dd > 1.0f ? 1.0f : dd);
+                dd = dd * dd * (3.0f - 2.0f * dd);
+                float deep = v[3] / 0.6f;
+                deep = deep < 0.0f ? 0.0f : (deep > 1.0f ? 1.0f : deep);
+                const float a = dd * fa;
+                // Under the water: darker, and browner, the deeper.
+                const float k = a * (0.38f + 0.4f * deep);
+                const float mr = 1.0f - k * 0.92f, mg = 1.0f - k * 0.9f, mb = 1.0f - k;
+                // The surface, ruffled.
+                const float nx = rough * (__nexa_g3_wx_vnoise(v[0] * 0.9f + drift_x, v[2] * 0.9f + drift_z) - 0.5f);
+                const float nz = rough * (__nexa_g3_wx_vnoise(v[2] * 0.9f + drift_z + 17.0f, v[0] * 0.9f + drift_x + 5.0f) - 0.5f);
+                const float ny = std::sqrt(1.0f - nx * nx - nz * nz);
+                const float cosv = nx * vx + ny * vy + nz * vz;
+                const float cv = 1.0f - (cosv > 0.0f ? cosv : 0.0f);
+                const float fres = 0.02f + 0.98f * cv * cv * cv * cv * cv;
+                float sky[3];
+                __nexa_g3_wx_skyat(2.0f * cosv * ny - vy, sky);
+                const float refl = a * (0.1f + 0.9f * fres);
+                const float ndl = nx * L[0] + ny * L[1] + nz * L[2];
+                float spec = 0.0f;
+                if (ndl > 0.0f) {
+                    const float rv = (2.0f * ndl * nx - L[0]) * vx + (2.0f * ndl * ny - L[1]) * vy + (2.0f * ndl * nz - L[2]) * vz;
+                    if (rv > 0.0f) {
+                        float q = rv * rv; q *= q; q *= q; q *= q; q *= q; q *= q; q *= q;   // rv^128
+                        spec = q * a * 4.0f;
+                    }
+                }
+                const float mv[6] = { v[0], v[1], v[2], mr * 255.0f, mg * 255.0f, mb * 255.0f };
+                const float av[6] = { v[0], v[1], v[2],
+                                      (sky[0] * refl * flash + spec * __nexa_g3_lr) * 255.0f,
+                                      (sky[1] * refl * flash + spec * __nexa_g3_lg) * 255.0f,
+                                      (sky[2] * refl * flash + spec * __nexa_g3_lb) * 255.0f };
+                mulv.insert(mulv.end(), mv, mv + 6);
+                addv.insert(addv.end(), av, av + 6);
+            }
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            const std::vector<float>& src = pass == 0 ? mulv : addv;
+            __nexa_g3_wx_blend(pass == 0 ? 2 : 1);
+            __nexa_g3_batch_begin(1);
+            for (size_t i = 0; i + 5 < src.size(); i += 6) {
+                const float* q = src.data() + i;
+                __nexa_g3_batch_vert(q[0], q[1], q[2], q[3], q[4], q[5]);
+            }
+            __nexa_g3_batch_end();
+        }
+    }
+    // Rings where the drops land: each of several hundred places near the
+    // camera takes a drop about twice a second, somewhere new each time, and
+    // its ring spreads to a hand's width and fades.
+    if (rain >= 0.03f) {
+        const float lit = 0.35f * (x.sky[0] + x.sky[1] + x.sky[2]) / 3.0f + 0.65f * __nexa_g3_ambient;
+        const int n = (int)(900.0f * rain * show);
+        __nexa_g3_wx_blend(1);
+        __nexa_g3_batch_begin_lines();
+        for (int i = 0; i < n; i++) {
+            const float rate = 1.6f + 0.8f * __nexa_g3_wx_hash((unsigned)i, 7);
+            const float ph = x.t * rate + __nexa_g3_wx_hash((unsigned)i, 8);
+            const float cyc = std::floor(ph), age = ph - cyc;
+            const unsigned seed = (unsigned)i * 7919u + (unsigned)(int)cyc * 104729u;
+            const float rr = 12.0f * std::sqrt(__nexa_g3_wx_hash(seed, 0));
+            const float an = 6.2831853f * __nexa_g3_wx_hash(seed, 1);
+            const float px = ex + rr * std::cos(an), pz = ez + rr * std::sin(an);
+            const float lv = __nexa_g3_tr_level(px, pz, x.wet);
+            if (lv < -1e29f) continue;
+            const float dx = px - ex, dy = lv - ey, dz = pz - ez;
+            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float a = 1.0f - d / 12.0f;
+            if (a <= 0.0f) continue;
+            const float c = 255.0f * a * (1.0f - age) * (1.0f - age) * (0.25f + 0.5f * lit) * show;
+            const float r0 = 0.02f + 0.16f * age;
+            float ox = r0, oz = 0.0f;
+            for (int sgm = 1; sgm <= 10; sgm++) {
+                const float t = 0.6283185f * (float)sgm;
+                const float qx = r0 * std::cos(t), qz = r0 * std::sin(t);
+                __nexa_g3_batch_vert(px + ox, lv + 0.004f, pz + oz, c, c, c);
+                __nexa_g3_batch_vert(px + qx, lv + 0.004f, pz + qz, c, c, c);
+                ox = qx; oz = qz;
+            }
+        }
+        __nexa_g3_batch_end();
+    }
+    __nexa_g3_wx_blend(0);
+}
+
+)NEXA_WT") : std::string());
+    }
+    if (terrain) {
+        // The terrain's own block comes after the runtime; what weather asks
+        // of it is declared here.
+        wx = "static unsigned __nexa_g3_tr_seen_sig(void);\n"
+             "static void __nexa_g3_tr_frame(void);\n"
+             "static void __nexa_g3_tr_seen(const __nexa_G3Mesh* m);\n"
+             "static int __nexa_g3_tr_at(float px, float py, float pz, float w, float* hol, float* flo, float* dep);\n"
+             "static float __nexa_g3_tr_level(float px, float pz, float w);\n"
+             "static void __nexa_g3_tr_sheets(float ex, float ez, float reach, float w, std::vector<float>& out);\n" + wx;
+    }
     put("static void __nexa_gfx3d_clear(int r, int g, int b) {\n", wx);
 
     put("    if (b < 0) b = 0; if (b > 255) b = 255;\n"

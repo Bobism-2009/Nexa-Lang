@@ -1,0 +1,7 @@
+// gfx3d.terrain takes the height image, where its middle is, how wide and
+// deep it is, and how far white rises over black.
+#include <std/gfx3d>
+
+fn main() {
+    let t = gfx3d.terrain(1, 0.0, 0.0, 100.0, 100.0);
+}

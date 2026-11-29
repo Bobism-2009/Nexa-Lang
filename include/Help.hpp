@@ -703,6 +703,8 @@ no array of pixels to read back.
             gfx3d.relief(h, depth)    textured shapes after it cut that deep by height h
             gfx3d.merge() / merged()  keep the shapes between as one model, textured in
                                       world coordinates so they meet; gfx3d.draw it
+            gfx3d.terrain(h, x, y, z, w, d, rise)  land from a height image
+            gfx3d.ground(x, z)        how high that ground is there
                                       the shape's colour tints it; alpha cuts holes
   2D layer  #include <std/gfx> too, and gfx.rect / gfx.text / gfx.fill / ...
             draw over the 3D window -- no gfx.open. Cleared each gfx3d.clear;

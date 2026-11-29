@@ -1,4 +1,5 @@
-"""Writes the stone textures Examples/sunlit_hall_demo.nxa wears.
+"""Writes the stone textures Examples/sunlit_hall_demo.nxa wears, and the
+turf and land Examples/weather_demo.nxa stands on.
 
     python Examples/textures/make_textures.py
 
@@ -218,6 +219,69 @@ def iron():
     save('iron_h.jpg', np.repeat((h * 255).astype(np.uint8)[..., None], 3, -1), q=92)
 
 
+def grass():
+    """Turf with bare earth showing through, and its height: tufts stand up,
+    the earth between lies low -- where rain stands first and snow lies."""
+    n = 1024
+    u, v = grid(n)
+    rng = np.random.default_rng(61)
+    patch = fbm(u, v, rng, 3, 5)
+    q = fbm(u, v, rng, 4, 4)
+    earth = np.clip((fbm((u + 0.4 * q) % 1.0, (v + 0.4 * q) % 1.0, rng, 3, 5) - 0.60) / 0.16, 0, 1) * 0.55
+    blades = fbm(u, v, rng, 96, 3, 0.65)
+    fine = fbm(u, v, rng, 192, 2, 0.6)
+    dry = fbm(u, v, rng, 6, 4)
+    g = np.stack([70 + 40 * dry, 98 + 30 * patch, 46 + 10 * dry], -1)
+    g *= (0.62 + 0.55 * blades * (0.8 + 0.4 * fine))[..., None]
+    e = np.stack([104 + 20 * patch, 90 + 12 * patch, 62 + 8 * patch], -1) * (0.85 + 0.3 * fine)[..., None]
+    t = earth[..., None] * (1 - 0.6 * blades[..., None])
+    col = g * (1 - t) + e * t
+    save('grass.jpg', np.clip(col, 0, 255).astype(np.uint8))
+    m = 512
+    k = n // m
+    h = (0.35 + 0.65 * blades * (0.8 + 0.4 * fine)) * (1 - 0.55 * earth)
+    h = h.reshape(m, k, m, k).mean((1, 3))
+    h = (h - h.min()) / (h.max() - h.min())
+    save('grass_h.jpg', np.repeat((h * 255).astype(np.uint8)[..., None], 3, -1), q=92)
+
+
+def terrain():
+    """The weather demo's land, for gfx3d.terrain at 160 m square, y -4 and a
+    rise of 14: level ground for the courtyard in the middle, a pond and a
+    few dips beside it, a stream's valley running down from the hills, the
+    land falling away south and climbing into hills north. Lossless, 257 square."""
+    n = 257
+    z, x = (np.mgrid[0:n, 0:n] / (n - 1) - 0.5) * 160.0
+    rng = np.random.default_rng(71)
+    u, v = (x / 160.0 + 0.5) % 1.0, (z / 160.0 + 0.5) % 1.0
+    r = np.sqrt(x * x + z * z)
+    # Metres above the courtyard. The land falls to the south (+z), where
+    # the water leaves it, and climbs into hills to the north and the sides.
+    hills = (fbm(u, v, rng, 3, 5) - 0.45) * 7.0
+    north = np.clip((-z - 12.0) / 58.0, 0, 1) ** 1.3 * 8.0
+    sides = np.clip((np.abs(x) - 34.0) / 40.0, 0, 1) * 4.0
+    h = hills * np.clip((r - 16.0) / 14.0, 0, 1) + north + sides - 0.04 * z
+    # Small unevenness everywhere off the paving, where puddles gather.
+    h += (fbm(u, v, rng, 24, 3) - 0.5) * 0.5 * np.clip((r - 15.0) / 4.0, 0, 1)
+    # A stream's valley, winding down from the northern hills past the
+    # yard's east side and away south.
+    s = 24.0 + 5.0 * np.sin(z / 15.0) - 0.12 * z
+    d = np.abs(x - s)
+    h -= 1.8 * np.exp(-(d / 5.0) ** 2) * np.clip((r - 14.0) / 8.0, 0, 1)
+    # The pond, and a few dips.
+    for cx, cz, rad, dep in ((-24.0, 10.0, 7.0, 1.6), (-17.0, -21.0, 3.5, 0.7), (18.0, 20.0, 3.0, 0.6),
+                             (-8.0, 22.0, 2.5, 0.45), (26.0, -14.0, 4.0, 0.8)):
+        h -= dep * np.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (rad * rad))
+    # Level under the courtyard, and kept above the pond there.
+    flat = np.clip((r - 15.5) / 5.0, 0, 1)
+    flat = flat * flat * (3 - 2 * flat)
+    h = h * flat
+    g = (h + 4.0) / 14.0
+    g = np.clip(np.round(g * 255 + rng.uniform(-0.5, 0.5, g.shape) * (flat > 0)), 0, 255).astype(np.uint8)
+    Image.fromarray(np.repeat(g[..., None], 3, -1), 'RGB').save(os.path.join(HERE, 'terrain_h.png'), optimize=True)
+    print('wrote terrain_h.png', os.path.getsize(os.path.join(HERE, 'terrain_h.png')), 'bytes')
+
+
 def main():
     rng = np.random.default_rng(7)
     # Walls: courses of long blocks, warm sandstone with its bedding showing.
@@ -235,6 +299,8 @@ def main():
     stone('stone_ceiling', N, 3, (0.3, 0.6), (150, 128, 100), rng, rough=0.6, spread=0.12,
           grime=0.45)
     iron()
+    grass()
+    terrain()
 
 
 if __name__ == '__main__':
