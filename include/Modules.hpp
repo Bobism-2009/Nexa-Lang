@@ -245,6 +245,10 @@ public:
         // gfx3d.antialias. The multisample pixel format, chosen when the
         // window opens. A program that never asks carries none of it.
         bool gfx3dAa = false;
+        // gfx3d.cursor, mouse_lock, mouse_dx, mouse_dy. The cursor hidden or
+        // held for mouse-look, and the motion read each poll. A program
+        // that never asks carries none of it.
+        bool gfx3dMouseLook = false;
         // gfx3d.fog. Linear distance fog on the built-in pipeline. A program
         // that never calls it carries none of the state or the shader lines.
         bool gfx3dFog = false;
@@ -2490,6 +2494,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
                 std::string g3 = gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
                                                  usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
                 if (usage.gfx3dWeather) gfx3dApplyWeather(g3, usage.gfx3dTerrain);
+                if (usage.gfx3dMouseLook) gfx3dApplyMouseLook(g3);
                 if (wantPar) gfx3dApplyThreads(g3);
                 out += g3;
             }

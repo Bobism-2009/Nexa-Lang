@@ -7325,6 +7325,8 @@ private:
         if (m == "close") return "gfx3d.close() closes the window";
         if (m == "maxfps") return "gfx3d.maxfps(fps) sets the frame cap";
         if (m == "use") return "gfx3d.use(texture) picks what the next shapes wear";
+        if (m == "cursor") return "gfx3d.cursor(on) shows or hides the cursor";
+        if (m == "mouse_lock") return "gfx3d.mouse_lock(on) holds the cursor for mouse-look; read the motion with gfx3d.mouse_dx() and gfx3d.mouse_dy()";
         return nullptr;
     }
 
@@ -7357,8 +7359,11 @@ private:
                  || method == "width" || method == "height" || method == "backend"
                  || method == "reset"
                  || method == "mouse_x" || method == "mouse_y"
+                 || method == "mouse_dx" || method == "mouse_dy"
                  || method == "wheel" || method == "wheel_x" || method == "typed"
                  || method == "pads") argc = 0;
+        // Mouse-look: the cursor shown or hidden, held in the window or let go.
+        else if (method == "cursor" || method == "mouse_lock") argc = 1;
         else if (method == "scale") argc = 1;
         else if (method == "ambient") { argc = 0; argcMax = 1; }
         else if (method == "vsync") { argc = 0; argcMax = 1; }
@@ -7436,6 +7441,7 @@ private:
                 " rays, exposure, grade, vignette,"
                 " maxfps, vsync, renderer, antialias, backend, key, pressed,"
                 " released, typed, wheel, wheel_x, mouse, mouse_x, mouse_y,"
+                " mouse_dx, mouse_dy, cursor, mouse_lock,"
                 " pads, pad, pad_pressed, pad_axis, rumble,"
                 " model, draw, model_tris, texture, use, relief, merge, merged, threads,"
                 " weather, wind, terrain, ground,"
@@ -7534,6 +7540,8 @@ private:
             else if (method == "pressed") sig = "gfx3d.pressed(name)";
             else if (method == "released") sig = "gfx3d.released(name)";
             else if (method == "mouse") sig = "gfx3d.mouse(button)";
+            else if (method == "cursor") sig = "gfx3d.cursor(on)";
+            else if (method == "mouse_lock") sig = "gfx3d.mouse_lock(on)";
             else if (method == "pad") sig = "gfx3d.pad(index, button)";
             else if (method == "pad_pressed") sig = "gfx3d.pad_pressed(index, button)";
             else if (method == "pad_axis") sig = "gfx3d.pad_axis(index, axis)";

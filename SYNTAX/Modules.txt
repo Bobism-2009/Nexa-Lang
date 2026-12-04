@@ -1686,6 +1686,40 @@ ARGUMENT TYPES
                                    where gfx and gfx3d differ: gfx.mouse_x is a
                                    framebuffer pixel because gfx scales its buffer up,
                                    and gfx3d has no buffer and no scale to divide by
+  MOUSE-LOOK
+  For a camera turned by the mouse: the cursor out of the way, and how far
+  the mouse moved rather than where it is.
+  gfx3d.cursor(on)               - show (1) or hide (0) the cursor over the window.
+                                   It stays free to leave. Takes effect at the next
+                                   poll; the window open or not
+  gfx3d.mouse_lock(on)           - hold the cursor for mouse-look: hidden, and kept
+                                   in the window however far the mouse goes. Read
+                                   the motion with mouse_dx / mouse_dy; mouse_x /
+                                   mouse_y stay at the window's centre. Lets go by
+                                   itself while the window is not in front (alt-tab
+                                   gives the user their cursor back) and takes hold
+                                   again when it returns; gfx3d.close lets go too.
+                                   A browser grants the lock only on a click, so
+                                   there it starts at the user's next click, and
+                                   Escape ends it until the click after that
+  gfx3d.mouse_dx() / mouse_dy()  - pixels the mouse moved since the last poll; right
+                                   and down are positive. Locked or not. 0 while the
+                                   window is not in front, and 0 on the frame the
+                                   lock takes hold or lets go (that jump is the
+                                   cursor being moved for the user, not by them)
+      gfx3d.mouse_lock(1);
+      while (!gfx3d.closed()) {
+          gfx3d.poll();
+          yaw = yaw + gfx3d.mouse_dx() * 0.003;
+          pitch = pitch - gfx3d.mouse_dy() * 0.003;
+          if (gfx3d.pressed("escape")) { gfx3d.mouse_lock(0); }
+          ...
+      }
+                                   Tested on Windows. The X11 (XWarpPointer and an
+                                   empty cursor), macOS (CGAssociateMouseAndMouse-
+                                   CursorPosition and event deltas) and browser
+                                   (pointer lock and movementX/Y) backends are
+                                   written but not yet run
   CUSTOM SHADERS
   gfx3d ships its own shaders; these put yours in their place.
   gfx3d.shader(vert, frag)       - compile a GLSL pair; a handle, or 0

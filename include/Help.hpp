@@ -680,6 +680,9 @@ no array of pixels to read back.
             gfx3d.typed()    gfx3d.wheel()        gfx3d.wheel_x()
             gfx3d.mouse(button)  gfx3d.mouse_x()  gfx3d.mouse_y()
                                       the names std/gfx uses, read while focused
+            gfx3d.cursor(on)     gfx3d.mouse_lock(on)
+            gfx3d.mouse_dx()     gfx3d.mouse_dy()
+                                      mouse-look: hide or hold the cursor, read the motion
             gfx3d.pads()         gfx3d.pad(i, button)
             gfx3d.pad_pressed(i, button)   gfx3d.pad_axis(i, axis)
                                       gamepads: no window needed, focused or not. macOS: 0

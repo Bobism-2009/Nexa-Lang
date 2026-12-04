@@ -2207,6 +2207,99 @@ else
     fails=$((fails + 1))
 fi
 
+# Mouse-look. A program that never hides, locks or reads the motion carries
+# none of it; one that does gets the read hooked into poll, after the mouse
+# is read, and the let-go hooked into close, ahead of the window going.
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.poll();
+    let x: int = gfx3d.mouse_x();
+    gfx3d.close();
+}
+' > "$WORK/nolook.nxa"
+if "$NEXAC" "$WORK/nolook.nxa" --source "$WORK/nolook.cpp" > /dev/null 2>&1; then
+    if grep -q '__nexa_g3_ml_' "$WORK/nolook.cpp"; then
+        echo "FAIL mouse-look slicing: the lock is in a program that never asks"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL mouse-look slicing: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.cursor(false);
+    gfx3d.mouse_lock(true);
+    gfx3d.poll();
+    let dx: int = gfx3d.mouse_dx();
+    let dy: int = gfx3d.mouse_dy();
+    gfx3d.close();
+}
+' > "$WORK/look.nxa"
+if "$NEXAC" "$WORK/look.nxa" --source "$WORK/look.cpp" > /dev/null 2>&1; then
+    if ! awk '/^    __nexa_g3_read_mouse\(\);/ { getline; if ($0 ~ /__nexa_g3_ml_frame\(\);/) found = 1 } END { exit !found }' "$WORK/look.cpp"; then
+        echo "FAIL mouse-look: gfx3d.poll does not read the motion after the mouse"
+        fails=$((fails + 1))
+    fi
+    if ! awk '/__nexa_g3_ml_release\(\);/ { getline; if ($0 ~ /__nexa_g3_overlay_close\(\);/) found = 1 } END { exit !found }' "$WORK/look.cpp"; then
+        echo "FAIL mouse-look: gfx3d.close does not let the cursor go"
+        fails=$((fails + 1))
+    fi
+    for sym in '__nexa_gfx3d_cursor(false)' '__nexa_gfx3d_mouse_lock(true)' '__nexa_gfx3d_mouse_dx()' '__nexa_gfx3d_mouse_dy()' '__nexa_g3_ml_show'; do
+        if ! grep -qF "$sym" "$WORK/look.cpp"; then
+            echo "FAIL mouse-look: no $sym in a program that asks"
+            fails=$((fails + 1))
+        fi
+    done
+else
+    echo "FAIL mouse-look: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+# Each backend is emitted alone, so the host's is what --source shows; the
+# browser's is checked by asking for it. Pointer lock and movementX are the
+# only way a page gets motion without a cursor.
+case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*)
+        if ! grep -q 'ClipCursor' "$WORK/look.cpp"; then
+            echo "FAIL mouse-look: the Windows lock does not keep the cursor in the window"
+            fails=$((fails + 1))
+        fi
+        ;;
+esac
+if "$NEXAC" "$WORK/look.nxa" --wasm --source "$WORK/lookwasm.cpp" > /dev/null 2>&1; then
+    for sym in 'emscripten_request_pointerlock' 'movementX' 'emscripten_exit_pointerlock'; do
+        if ! grep -q "$sym" "$WORK/lookwasm.cpp"; then
+            echo "FAIL mouse-look: no $sym in the browser build"
+            fails=$((fails + 1))
+        fi
+    done
+else
+    echo "FAIL mouse-look: NexaC could not transpile for the browser"
+    fails=$((fails + 1))
+fi
+# The two switches are statements, and each takes exactly one argument.
+printf '#include <std/gfx3d>
+fn main() {
+    let x = gfx3d.mouse_lock(true);
+}
+' > "$WORK/lookvalue.nxa"
+if "$NEXAC" "$WORK/lookvalue.nxa" --source "$WORK/lookvalue.cpp" > /dev/null 2>&1; then
+    echo "FAIL mouse-look: gfx3d.mouse_lock was accepted in value position"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.cursor();
+}
+' > "$WORK/lookarity.nxa"
+lookout=$("$NEXAC" "$WORK/lookarity.nxa" --source "$WORK/lookarity.cpp" 2>&1)
+if ! printf '%s' "$lookout" | grep -qF 'gfx3d.cursor(on)'; then
+    echo "FAIL mouse-look: gfx3d.cursor() with no argument is not refused with its signature"
+    fails=$((fails + 1))
+fi
+
 if [ $fails -eq 0 ]; then
     if [ $skips -gt 0 ]; then
         echo "gfx3d ok ($skips layer(s) skipped: see above)"

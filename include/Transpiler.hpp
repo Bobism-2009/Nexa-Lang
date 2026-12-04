@@ -8461,6 +8461,8 @@ private:
             {"pressed",     "gfx3d.pressed(name)",                                    "t"},
             {"released",    "gfx3d.released(name)",                                   "t"},
             {"mouse",       "gfx3d.mouse(button)",                                    "t"},
+            {"cursor",      "gfx3d.cursor(on)",                                       "n"},
+            {"mouse_lock",  "gfx3d.mouse_lock(on)",                                   "n"},
             // Gamepads, spelled as std/gfx spells them: it is the same reader.
             {"pad",         "gfx3d.pad(index, button)",                               "nt"},
             {"pad_pressed", "gfx3d.pad_pressed(index, button)",                       "nt"},
@@ -15749,6 +15751,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             cppUsage.gfx3dPad = true;
         } else if (fn == "antialias") {
             cppUsage.gfx3dAa = true;
+        } else if (fn == "cursor" || fn == "mouse_lock" || fn == "mouse_dx" ||
+                   fn == "mouse_dy") {
+            cppUsage.gfx3dMouseLook = true;
         } else if (fn == "fog") {
             cppUsage.gfx3dFog = true;
         } else if (fn == "mirror") {
