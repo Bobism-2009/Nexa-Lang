@@ -7393,6 +7393,11 @@ private:
         // Models. gfx3d.draw mirrors gfx3d.cube with a handle in front of it:
         // where to put it, how big, what colour.
         else if (method == "model") argc = 1;
+        else if (method == "save") argc = 1;
+        // glTF: a model with its skeleton, its animations and its own texture.
+        else if (method == "gltf" || method == "model_texture" || method == "clips") argc = 1;
+        else if (method == "clip" || method == "clip_length") argc = 2;
+        else if (method == "pose") { argc = 3; argcMax = 6; }
         else if (method == "model_tris") argc = 1;
         else if (method == "draw") argc = 8;
         // Textures. gfx3d.texture loads one and hands back its handle;
@@ -7441,7 +7446,8 @@ private:
                 " rays, exposure, grade, vignette,"
                 " maxfps, vsync, renderer, antialias, backend, key, pressed,"
                 " released, typed, wheel, wheel_x, mouse, mouse_x, mouse_y,"
-                " mouse_dx, mouse_dy, cursor, mouse_lock,"
+                " mouse_dx, mouse_dy, cursor, mouse_lock, save,"
+                " gltf, model_texture, clips, clip, clip_length, pose,"
                 " pads, pad, pad_pressed, pad_axis, rumble,"
                 " model, draw, model_tris, texture, use, relief, merge, merged, threads,"
                 " weather, wind, terrain, ground,"
@@ -7482,6 +7488,10 @@ private:
             // Where it sits, how far it reaches, and a colour or none of one.
             // Anything else is a half-written lamp.
             arityOk = (got == 0 || got == 4 || got == 7);
+        } else if (method == "pose") {
+            // One animation, or two and the blend between them: a second
+            // without its time and weight is a half-written blend.
+            arityOk = (got == 3 || got == 6);
         } else if (method == "grade") {
             // Both numbers or neither: one is a half-written grade.
             arityOk = (got == 0 || got == 2);
@@ -7547,6 +7557,13 @@ private:
             else if (method == "pad_axis") sig = "gfx3d.pad_axis(index, axis)";
             else if (method == "rumble") sig = "gfx3d.rumble(index, strength) or gfx3d.rumble(index, low, high)";
             else if (method == "model") sig = "gfx3d.model(path)";
+            else if (method == "save") sig = "gfx3d.save(path)";
+            else if (method == "gltf") sig = "gfx3d.gltf(path)";
+            else if (method == "model_texture") sig = "gfx3d.model_texture(id)";
+            else if (method == "clips") sig = "gfx3d.clips(id)";
+            else if (method == "clip") sig = "gfx3d.clip(id, name)";
+            else if (method == "clip_length") sig = "gfx3d.clip_length(id, clip)";
+            else if (method == "pose") sig = "gfx3d.pose(id, clip, t) or gfx3d.pose(id, clip, t, clip2, t2, w)";
             else if (method == "model_tris") sig = "gfx3d.model_tris(id)";
             else if (method == "draw") sig = "gfx3d.draw(id, x, y, z, scale, r, g, b)";
             else if (method == "texture") sig = "gfx3d.texture(path)";

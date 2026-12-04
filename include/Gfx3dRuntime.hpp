@@ -1139,6 +1139,8 @@ static void __nexa_g3_platform_camera(void) {
 #include "gfx3d_weather.inc"
 #include "gfx3d_terrain.inc"
 #include "gfx3d_mouselook.inc"
+#include "gfx3d_save.inc"
+#include "gfx3d_gltf.inc"
 
 inline void gfx3dApplyMirror(std::string& s) {
     auto put = [&](const std::string& from, const std::string& to) {

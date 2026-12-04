@@ -683,6 +683,7 @@ no array of pixels to read back.
             gfx3d.cursor(on)     gfx3d.mouse_lock(on)
             gfx3d.mouse_dx()     gfx3d.mouse_dy()
                                       mouse-look: hide or hold the cursor, read the motion
+            gfx3d.save(path)          the frame (and the std/gfx layer) as a BMP; 1/0
             gfx3d.pads()         gfx3d.pad(i, button)
             gfx3d.pad_pressed(i, button)   gfx3d.pad_axis(i, axis)
                                       gamepads: no window needed, focused or not. macOS: 0
@@ -698,6 +699,11 @@ no array of pixels to read back.
   model     gfx3d.model(path)         load a .obj; handle, or 0
             gfx3d.draw(id, x, y, z, scale, r, g, b)
             gfx3d.model_tris(id)      triangles it parsed to
+            gfx3d.gltf(path)          load a .glb / .gltf, skinned and animated
+            gfx3d.model_texture(id)   the texture the file carries, for gfx3d.use
+            gfx3d.clips(id)  gfx3d.clip(id, name)  gfx3d.clip_length(id, clip)
+            gfx3d.pose(id, clip, t[, clip2, t2, w])
+                                      pose it at t seconds, or blend two clips
                                       scale is world units whatever the file
                                       was authored at
   texture   gfx3d.texture(path)       load a PNG / JPEG / BMP; handle, or 0

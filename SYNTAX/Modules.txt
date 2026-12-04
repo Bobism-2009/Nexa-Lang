@@ -1720,6 +1720,25 @@ ARGUMENT TYPES
                                    CursorPosition and event deltas) and browser
                                    (pointer lock and movementX/Y) backends are
                                    written but not yet run
+  SAVING A FRAME
+  gfx3d.save(path)               - write the frame to path as a 24-bit uncompressed
+                                   BMP; 1 on success, 0 if no window is open, the
+                                   path is empty, the backend cannot read its frame
+                                   back, or the file could not be written whole.
+                                   The picture is what the player would see: the 3D
+                                   frame drawn so far, with the std/gfx layer
+                                   blended over it as gfx3d.present blends it. Call
+                                   it after drawing and before gfx3d.present; after
+                                   the present the frame is gone. Its size is the
+                                   framebuffer's, which on a HiDPI display is
+                                   larger than gfx3d.width() x gfx3d.height(). The
+                                   extension is not inspected, as with gfx.save.
+                                   For a program that checks its own picture: a
+                                   scripted run that saves frames, a bug report with
+                                   the frame that went wrong.
+                                   OpenGL (both renderers) and WebGL read it back;
+                                   Vulkan 1.4 has no readback yet and answers 0.
+                                   Tested on Windows with OpenGL and OpenGL 3.3
   CUSTOM SHADERS
   gfx3d ships its own shaders; these put yours in their place.
   gfx3d.shader(vert, frag)       - compile a GLSL pair; a handle, or 0
@@ -1952,6 +1971,63 @@ ARGUMENT TYPES
                                    normal and stay sharp
                                    Wears the gfx3d.use texture by the file's vt
                                    coordinates; a file with none draws plain
+  GLTF AND ANIMATION
+  For a model with a skeleton: a character that walks, an arm that swings. The
+  handle is a model like gfx3d.model's -- gfx3d.draw, gfx3d.model_tris and
+  gfx3d.use work on it the same way -- that can also be posed.
+  gfx3d.gltf(path)               - load a glTF 2.0 file, .glb or .gltf; handle,
+                                   or 0. Reads every mesh in the file's scene
+                                   with its node transforms; triangles (lists,
+                                   strips, fans); positions, normals, the first
+                                   texture coordinates and the first joints and
+                                   weights; skins; and animations of
+                                   translation, rotation and scale, LINEAR, STEP
+                                   or CUBICSPLINE. A .gltf's buffers and images
+                                   come from base64 data: URIs or from files
+                                   beside it. Not read: morph targets, cameras,
+                                   lights, and materials beyond the first
+                                   texture. A file with a sparse accessor is
+                                   refused (0) rather than drawn wrong. Cached by
+                                   path, and no window is needed to load one
+  gfx3d.model_texture(id)        - the texture the file carries -- the base
+                                   colour of the first material that has one --
+                                   loaded with it, as a handle for gfx3d.use;
+                                   0 when it has none, or for an .obj model
+  gfx3d.clips(id)                - how many animations the file has
+  gfx3d.clip(id, name)           - the index of the animation called name, or -1
+  gfx3d.clip_length(id, clip)    - its length in seconds (a float); 0 for an
+                                   index that names nothing
+  gfx3d.pose(id, clip, t)        - put the model in that animation's pose at t
+                                   seconds. t is held to 0 .. clip_length, so
+                                   a loop is the program's: t % length. clip -1
+                                   is the rest pose. 1, or 0 for a handle or a
+                                   clip that names nothing
+  gfx3d.pose(id, clip, t, clip2, t2, w)
+                                 - the same, blended toward clip2 at t2 by w:
+                                   0 is all the first, 1 all the second. A walk
+                                   easing into a run, an idle into an attack.
+                                   Rotations are blended along the arc, so a
+                                   half-way pose is half the angle
+                                   The pose belongs to the handle and is kept
+                                   until the next one. Two characters from one
+                                   file in two poses: pose, draw, pose, draw
+                                   Skinning is done on the CPU at gfx3d.pose,
+                                   and the mesh goes to the GPU again at its
+                                   next draw. gfx3d.draw sizes the model by its
+                                   REST pose's longest side, so it keeps one
+                                   size while its arms swing out
+      let hero = gfx3d.gltf("hero.glb");
+      gfx3d.use(gfx3d.model_texture(hero));
+      let walk = gfx3d.clip(hero, "Walk");
+      let t = 0.0;
+      while (!gfx3d.closed()) {
+          t = t + dt;
+          gfx3d.pose(hero, walk, t % gfx3d.clip_length(hero, walk));
+          gfx3d.draw(hero, x, y, z, 1.8, 255, 255, 255);
+          ...
+      }
+                                   Tested on Windows with OpenGL and OpenGL 3.3,
+                                   with files exported by Blender 4.5
   gfx3d.texture(path)            - load an image to wrap shapes in; handle, or 0
                                    PNG, JPEG and BMP -- the decoder gfx.image
                                    uses, so a file that loads in one loads in the

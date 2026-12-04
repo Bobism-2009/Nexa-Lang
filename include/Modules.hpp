@@ -249,6 +249,12 @@ public:
         // held for mouse-look, and the motion read each poll. A program
         // that never asks carries none of it.
         bool gfx3dMouseLook = false;
+        // gfx3d.save. The frame read back and written to a file. A program
+        // that never calls it carries none of it.
+        bool gfx3dSave = false;
+        // gfx3d.gltf and its animation calls. The loader, the skinning, and
+        // the two hooks they need in the model and texture code.
+        bool gfx3dGltf = false;
         // gfx3d.fog. Linear distance fog on the built-in pipeline. A program
         // that never calls it carries none of the state or the shader lines.
         bool gfx3dFog = false;
@@ -2495,6 +2501,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
                                                  usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
                 if (usage.gfx3dWeather) gfx3dApplyWeather(g3, usage.gfx3dTerrain);
                 if (usage.gfx3dMouseLook) gfx3dApplyMouseLook(g3);
+                if (usage.gfx3dGltf) gfx3dApplyGltfRuntime(g3);
                 if (wantPar) gfx3dApplyThreads(g3);
                 out += g3;
             }
@@ -2517,10 +2524,15 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
                 out += gfx3dTextureHeadersCpp();
                 out += gfxReadFileCpp();
                 out += gfxImageDecoderCpp();
-                out += gfx3dTextureCpp();
+                std::string tx = gfx3dTextureCpp();
+                if (usage.gfx3dGltf) gfx3dApplyGltfTexture(tx);
+                out += tx;
                 // After the textures, whose pixels it reads, and the models,
                 // whose table its mesh goes in.
                 if (usage.gfx3dTerrain) out += gfx3dTerrainCpp();
+                // After both: a glTF model goes in the model table and its
+                // picture in the texture table.
+                if (usage.gfx3dGltf) out += gfx3dGltfCpp();
             }
             // std/gfx drawn over the 3D window. The bridge needs both runtimes
             // in front of it -- gfx's framebuffer and gfx3d's GL table -- so it
@@ -2537,6 +2549,8 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             std::string ov = gfxDraws ? gfx3dOverlayCpp() : gfx3dOverlayStubsCpp();
             if (gfxDraws && usage.gfx3dShadow) gfx3dApplyShadowOverlay(ov);
             out += ov;
+            // Last: it reads gfx3d's frame and, when there is one, gfx's layer.
+            if (usage.gfx3dSave) out += gfx3dSaveCpp(gfxDraws);
         }
         if (hasJson() && usage.json) {
             out += jsonRuntimeCpp();

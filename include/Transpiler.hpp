@@ -5407,7 +5407,7 @@ private:
                     e.value == "shader_error") return "string";
                 // An axis reads -1.0 .. 1.0, and the ground a height: the
                 // gfx3d calls that are not whole.
-                if (e.value == "pad_axis" || e.value == "ground") return "float";
+                if (e.value == "pad_axis" || e.value == "ground" || e.value == "clip_length") return "float";
                 return "int";  // ambient reads back a level; the rest are 1/0 or a size
             case AstNode::Type::UiCall: {
                 const std::string& m = e.value;
@@ -8469,6 +8469,13 @@ private:
             {"pad_axis",    "gfx3d.pad_axis(index, axis)",                            "nt"},
             {"rumble",      "gfx3d.rumble(index, strength[, high])",                  "nnn"},
             {"model",       "gfx3d.model(path)",                                      "t"},
+            {"save",        "gfx3d.save(path)",                                       "t"},
+            {"gltf",        "gfx3d.gltf(path)",                                       "t"},
+            {"model_texture", "gfx3d.model_texture(id)",                              "n"},
+            {"clips",       "gfx3d.clips(id)",                                        "n"},
+            {"clip",        "gfx3d.clip(id, name)",                                   "nt"},
+            {"clip_length", "gfx3d.clip_length(id, clip)",                            "nn"},
+            {"pose",        "gfx3d.pose(id, clip, t[, clip2, t2, w])",                "nnnnnn"},
             {"model_tris",  "gfx3d.model_tris(id)",                                   "n"},
             {"draw",        "gfx3d.draw(id, x, y, z, scale, r, g, b)",                "nnnnnnnn"},
             {"texture",     "gfx3d.texture(path)",                                    "t"},
@@ -10657,7 +10664,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         }
         if (e.type == AstNode::Type::RandomCall) return e.value == "float";
         if (e.type == AstNode::Type::GfxCall) return e.value == "pad_axis";
-        if (e.type == AstNode::Type::Gfx3dCall) return e.value == "pad_axis" || e.value == "ground";
+        if (e.type == AstNode::Type::Gfx3dCall) return e.value == "pad_axis" || e.value == "ground" || e.value == "clip_length";
         if (e.type == AstNode::Type::ExprVarRef) {
             auto it = varIsFloat.find(e.value);
             return it != varIsFloat.end() && it->second;
@@ -15754,6 +15761,14 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         } else if (fn == "cursor" || fn == "mouse_lock" || fn == "mouse_dx" ||
                    fn == "mouse_dy") {
             cppUsage.gfx3dMouseLook = true;
+        } else if (fn == "save") {
+            cppUsage.gfx3dSave = true;
+        } else if (fn == "gltf" || fn == "model_texture" || fn == "clips" || fn == "clip" ||
+                   fn == "clip_length" || fn == "pose") {
+            // A glTF model is a model, and its picture is a texture.
+            cppUsage.gfx3dGltf = true;
+            cppUsage.gfx3dModel = true;
+            cppUsage.gfx3dTexture = true;
         } else if (fn == "fog") {
             cppUsage.gfx3dFog = true;
         } else if (fn == "mirror") {

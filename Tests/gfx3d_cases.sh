@@ -2300,6 +2300,201 @@ if ! printf '%s' "$lookout" | grep -qF 'gfx3d.cursor(on)'; then
     fails=$((fails + 1))
 fi
 
+# gfx3d.save: the frame read back and written as a BMP. A program that never
+# calls it carries none of it; one that does gets the readback, and the std/gfx
+# layer blended over it only when it draws with std/gfx.
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.clear(0, 0, 0);
+    gfx3d.present();
+    gfx3d.close();
+}
+' > "$WORK/nosave.nxa"
+if "$NEXAC" "$WORK/nosave.nxa" --source "$WORK/nosave.cpp" > /dev/null 2>&1; then
+    if grep -q '__nexa_gfx3d_save\|__nexa_g3_sv_' "$WORK/nosave.cpp"; then
+        echo "FAIL save slicing: the readback is in a program that never asks"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL save slicing: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.clear(0, 0, 0);
+    let ok: int = gfx3d.save("frame.bmp");
+    gfx3d.present();
+    gfx3d.close();
+}
+' > "$WORK/save.nxa"
+if "$NEXAC" "$WORK/save.nxa" --source "$WORK/save.cpp" > /dev/null 2>&1; then
+    for sym in '__nexa_gfx3d_save("frame.bmp")' 'static int __nexa_gfx3d_save(' 'glReadPixels'; do
+        if ! grep -qF "$sym" "$WORK/save.cpp"; then
+            echo "FAIL save: no $sym in a program that asks"
+            fails=$((fails + 1))
+        fi
+    done
+    if grep -q '__nexa_g\.overlay && __nexa_g\.fb && __nexa_g\.w == w' "$WORK/save.cpp"; then
+        echo "FAIL save slicing: the std/gfx blend is in a program without the layer"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL save: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+#include <std/gfx>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.clear(0, 0, 0);
+    gfx.fill(0, 0, 10, 10, 255, 255, 255);
+    let ok: int = gfx3d.save("frame.bmp");
+    gfx3d.present();
+    gfx3d.close();
+}
+' > "$WORK/savehud.nxa"
+if "$NEXAC" "$WORK/savehud.nxa" --source "$WORK/savehud.cpp" > /dev/null 2>&1; then
+    if ! grep -q '__nexa_g\.overlay && __nexa_g\.fb && __nexa_g\.w == w' "$WORK/savehud.cpp"; then
+        echo "FAIL save: the std/gfx layer is not in the saved frame"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL save (with std/gfx): NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+if "$NEXAC" "$WORK/save.nxa" --wasm --source "$WORK/savewasm.cpp" > /dev/null 2>&1; then
+    if ! grep -q 'void glReadPixels(' "$WORK/savewasm.cpp"; then
+        echo "FAIL save: the browser build does not declare glReadPixels"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL save: NexaC could not transpile for the browser"
+    fails=$((fails + 1))
+fi
+# One text argument: a missing one is refused with the signature.
+printf '#include <std/gfx3d>
+fn main() {
+    let ok: int = gfx3d.save();
+}
+' > "$WORK/savearity.nxa"
+saveout=$("$NEXAC" "$WORK/savearity.nxa" --source "$WORK/savearity.cpp" 2>&1)
+if ! printf '%s' "$saveout" | grep -qF 'gfx3d.save(path)'; then
+    echo "FAIL save: gfx3d.save() with no argument is not refused with its signature"
+    fails=$((fails + 1))
+fi
+
+# --- glTF ---------------------------------------------------------------------
+#
+# gfx3d.gltf and its animation calls. A program that never calls them carries
+# none of it -- the loader, the skinning, or the two hooks in the model and
+# texture code -- even when it loads .obj models and textures.
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    let m = gfx3d.model("a.obj");
+    let t = gfx3d.texture("a.png");
+    gfx3d.use(t);
+    gfx3d.draw(m, 0, 0, 0, 1, 255, 255, 255);
+    gfx3d.present();
+}
+' > "$WORK/nogltf.nxa"
+if "$NEXAC" "$WORK/nogltf.nxa" --source "$WORK/nogltf.cpp" > /dev/null 2>&1; then
+    for sym in '__nexa_gltf' 'pos_dirty' '__nexa_g3_tex_bytes'; do
+        if grep -q "$sym" "$WORK/nogltf.cpp"; then
+            echo "FAIL gltf slicing: $sym is in a program that never asks"
+            fails=$((fails + 1))
+        fi
+    done
+else
+    echo "FAIL gltf slicing: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+fn main() {
+    let m = gfx3d.gltf("x.glb");
+    let t = gfx3d.model_texture(m);
+    let n = gfx3d.clips(m);
+    let c = gfx3d.clip(m, "Walk");
+    let l: float = gfx3d.clip_length(m, c);
+    gfx3d.pose(m, c, 0.5);
+    gfx3d.pose(m, c, 0.5, -1, 0.0, 0.25);
+    gfx3d.draw(m, 0.0, 0.0, 0.0, 1.0, 255, 255, 255);
+}
+' > "$WORK/gltf.nxa"
+if "$NEXAC" "$WORK/gltf.nxa" --source "$WORK/gltf.cpp" > "$WORK/gltf.log" 2>&1; then
+    for sym in 'static int __nexa_gfx3d_gltf(' 'static int __nexa_g3_tex_bytes(' 'int pos_dirty = 0;' \
+               'static int __nexa_gfx3d_pose(int id, int clip, double t) {' 'static double __nexa_gfx3d_clip_length('; do
+        if ! grep -qF "$sym" "$WORK/gltf.cpp"; then
+            echo "FAIL gltf: no $sym in a program that asks"
+            fails=$((fails + 1))
+        fi
+    done
+    if ! grep -q '__nexa_gfx3d_pose([^)]*, 0\.5, -1, 0\.0, 0\.25);' "$WORK/gltf.cpp"; then
+        echo "FAIL gltf: the blended gfx3d.pose did not reach the six-argument form"
+        fails=$((fails + 1))
+    fi
+    # The pose is sent again by whichever GL path this host emits: the 3.3
+    # path here, the WebGL one in the browser build below.
+    if ! grep -q '__nexa_g33.BufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(m.pos.size() \* sizeof(float)),' "$WORK/gltf.cpp" ||
+       [ "$(grep -c 'if (m.pos_dirty) {' "$WORK/gltf.cpp")" -lt 1 ]; then
+        echo "FAIL gltf: the OpenGL 3.3 path does not send a posed mesh again"
+        fails=$((fails + 1))
+    fi
+    CXX=${NEXA_CXX:-}
+    [ -n "$CXX" ] || { command -v clang++ >/dev/null 2>&1 && CXX=clang++; }
+    [ -n "$CXX" ] || { command -v g++ >/dev/null 2>&1 && CXX=g++; }
+    GLLANG=""
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*) GLLINK="-luser32 -lgdi32 -lole32 -lwindowscodecs" ;;
+        Darwin)               GLLINK="-framework Cocoa -framework ApplicationServices -framework ImageIO"; GLLANG="-x objective-c++" ;;
+        *)                    GLLINK="-lX11 -ldl" ;;
+    esac
+    if [ -z "$CXX" ]; then
+        echo "skip gltf semantics: no C++ compiler"
+        skips=$((skips + 1))
+    elif "$CXX" -std=c++17 -O1 -DNEXA_GEN="\"$WORK/gltf.cpp\"" $GLLANG "$SUITE/gfx3d_gltf_semantics.cpp" $GLLINK -o "$WORK/gltf_sem" > "$WORK/gltf_build.log" 2>&1; then
+        glbin="$WORK/gltf_sem"
+        [ -x "$glbin" ] || glbin="$WORK/gltf_sem.exe"
+        # It writes its little files into the current folder.
+        if ! (cd "$WORK" && "$glbin") > "$WORK/gltf.out" 2>&1; then
+            echo "FAIL gltf semantics:"
+            sed 's/^/  /' "$WORK/gltf.out" | head -12
+            fails=$((fails + 1))
+        fi
+    else
+        echo "skip gltf semantics: the driver would not build on this machine"
+        sed 's/^/  /' "$WORK/gltf_build.log" | tail -3
+        skips=$((skips + 1))
+    fi
+else
+    echo "FAIL gltf: NexaC could not transpile"
+    sed 's/^/  /' "$WORK/gltf.log" | tail -3
+    fails=$((fails + 1))
+fi
+if "$NEXAC" "$WORK/gltf.nxa" --wasm --source "$WORK/gltfwasm.cpp" > /dev/null 2>&1; then
+    if ! grep -q 'NEXA_GL_DYNAMIC_DRAW' "$WORK/gltfwasm.cpp" || ! grep -q 'if (m.pos_dirty) {' "$WORK/gltfwasm.cpp"; then
+        echo "FAIL gltf: the browser build does not send a posed mesh again"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL gltf: NexaC could not transpile for the browser"
+    fails=$((fails + 1))
+fi
+# One animation, or two with the blend: four or five numbers is half a blend.
+printf '#include <std/gfx3d>
+fn main() {
+    let m = gfx3d.gltf("x.glb");
+    gfx3d.pose(m, 0, 0.5, 1);
+}
+' > "$WORK/posearity.nxa"
+poseout=$("$NEXAC" "$WORK/posearity.nxa" --source "$WORK/posearity.cpp" 2>&1)
+if ! printf '%s' "$poseout" | grep -qF 'gfx3d.pose(id, clip, t, clip2, t2, w)'; then
+    echo "FAIL gltf: gfx3d.pose with four arguments is not refused with its signature"
+    fails=$((fails + 1))
+fi
+
 if [ $fails -eq 0 ]; then
     if [ $skips -gt 0 ]; then
         echo "gfx3d ok ($skips layer(s) skipped: see above)"
