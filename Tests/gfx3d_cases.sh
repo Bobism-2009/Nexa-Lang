@@ -391,6 +391,53 @@ else
     fails=$((fails + 1))
 fi
 
+# A shadow and a std/gfx HUD together. The layer is fixed-function on the
+# default window, so the receiver the last mesh left bound has to be let go
+# before its quad, or the HUD's quad covers the whole frame in white. The
+# overlay is appended after the shadow is spliced in, so this is the one place
+# the two meet. A HUD with no shadow keeps its overlay as it was.
+printf '#include <std/gfx3d>
+#include <std/gfx>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.shadow();
+    gfx3d.clear(0, 0, 0);
+    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 1, 2, 3);
+    gfx3d.shadow();
+    gfx3d.clear(0, 0, 0);
+    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 1, 2, 3);
+    gfx.text(4, 4, "HUD", 255, 255, 255);
+    gfx3d.present();
+}
+' > "$WORK/shadowhud.nxa"
+if "$NEXAC" "$WORK/shadowhud.nxa" --source "$WORK/shadowhud.cpp" > /dev/null 2>&1; then
+    if ! awk '/__nexa_g3_core_overlay\(w, h, tw, th, u, v\); return; }/ { getline; if ($0 ~ /__nexa_g3_shadow_unbind\(\);/) found = 1 } END { exit !found }' "$WORK/shadowhud.cpp"; then
+        echo "FAIL shadow + HUD: the overlay quad is drawn with the shadow receiver still bound"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL shadow + HUD: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+#include <std/gfx>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.clear(0, 0, 0);
+    gfx.text(4, 4, "HUD", 255, 255, 255);
+    gfx3d.present();
+}
+' > "$WORK/hudnoshadow.nxa"
+if "$NEXAC" "$WORK/hudnoshadow.nxa" --source "$WORK/hudnoshadow.cpp" > /dev/null 2>&1; then
+    if grep -q '__nexa_g3_shadow_unbind' "$WORK/hudnoshadow.cpp"; then
+        echo "FAIL shadow + HUD slicing: a HUD with no shadow carries the shadow's unbind"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL shadow + HUD slicing: NexaC could not transpile"
+    fails=$((fails + 1))
+fi
+
 # A lamp is a light with a place. A program that never asks carries none of it,
 # and a shadow on its own stays the shadow it was.
 printf '#include <std/gfx3d>

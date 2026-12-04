@@ -1239,3 +1239,17 @@ static void __nexa_gfx3d_present(void) {
             "        if (u1f && __nexa_g3_shadow_u_fog >= 0) u1f(__nexa_g3_shadow_u_fog, __nexa_g3_fog_on ? 1.0f : 0.0f);\n");
     }
 }
+
+// The std/gfx layer laid over the frame at gfx3d.present is fixed-function on
+// the default window, like the mirror's glass. It is appended after the rest
+// of the runtime, so it is patched on its own, and only for a program that
+// has both. Drawn through the receiver the last mesh left bound, the quad that
+// should carry a HUD covers the whole window instead: white, or the fog's
+// grey, whenever that mesh had no texture to lend it.
+inline void gfx3dApplyShadowOverlay(std::string& s) {
+    const std::string from =
+        "    if (__nexa_g3.core33) { __nexa_g3_core_overlay(w, h, tw, th, u, v); return; }\n";
+    const size_t at = s.find(from);
+    if (at == std::string::npos) return;
+    s.insert(at + from.size(), "    __nexa_g3_shadow_unbind();\n");
+}

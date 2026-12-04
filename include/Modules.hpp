@@ -2529,7 +2529,9 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
                  usage.gfxFillRoundRect || usage.gfxLine || usage.gfxLineThick ||
                  usage.gfxSmooth ||
                  usage.gfxText || usage.gfxBlit || usage.gfxBlitRot);
-            out += gfxDraws ? gfx3dOverlayCpp() : gfx3dOverlayStubsCpp();
+            std::string ov = gfxDraws ? gfx3dOverlayCpp() : gfx3dOverlayStubsCpp();
+            if (gfxDraws && usage.gfx3dShadow) gfx3dApplyShadowOverlay(ov);
+            out += ov;
         }
         if (hasJson() && usage.json) {
             out += jsonRuntimeCpp();
