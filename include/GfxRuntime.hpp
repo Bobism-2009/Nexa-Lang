@@ -276,6 +276,17 @@ static int __nexa_gfx_sound(const std::string& path) {
     if (!__nexa_gfx_wav_decode(bytes, &s)) return 0;
     __nexa_snds.push_back(std::move(s));
     __nexa_snd_paths.push_back(path);
+    // The stream opens here, at load, rather than at the first play: opening
+    // the device takes 70 to 160 ms on Windows, and a game that loads its
+    // sounds at startup would otherwise hitch the first time one plays. A
+    // program that picks its own rate with gfx.audio afterwards still gets
+    // it -- that call reopens at the new rate. Not in the browser, where an
+    // audio context opened outside a click starts suspended; there the first
+    // play, usually after one, still opens it. A device that will not open
+    // is left for gfx.play to try again, as before.
+#if !defined(__EMSCRIPTEN__)
+    if (__nexa_audio_rate < 1) __nexa_gfx_audio(44100);
+#endif
     return (int)__nexa_snds.size() - 1;
 }
 

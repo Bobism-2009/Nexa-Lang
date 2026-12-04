@@ -285,6 +285,17 @@ else
         echo "               windowless program would play silence"
         fails=$((fails + 1))
     fi
+    # The stream opens when a sound loads, not at its first play: opening a
+    # device takes 70-160 ms on Windows, and a game that loads at startup
+    # would otherwise hitch the first time it plays anything.
+    sbody=$(awk '/^static int __nexa_gfx_sound\(/ {on=1} on {print} on && /^}/ {exit}' "$WORK/nowin.cpp")
+    if printf '%s
+' "$sbody" | grep -q '__nexa_gfx_audio(44100)'; then
+        echo "ok load: gfx.sound opens the stream, so the first play does not stall"
+    else
+        echo "FAIL load: the stream waits for the first gfx.play, which stalls that frame"
+        fails=$((fails + 1))
+    fi
 fi
 
 if [ $fails -eq 0 ]; then
