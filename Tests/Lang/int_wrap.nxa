@@ -1,0 +1,47 @@
+// Pins integer overflow: a Nexa int or long wraps (two's complement) rather
+// than being undefined, so an optimizer may not assume it never happens.
+// Values go through functions so nothing is folded at compile time.
+// Reference: SYNTAX/Core.txt (VARIABLES, int / long)
+#include <std/io>
+
+fn add(a: int, b: int): int { return a + b; }
+fn mul(a: int, b: int): int { return a * b; }
+fn addl(a: long, b: long): long { return a + b; }
+
+// The generator that found this: with undefined overflow, clang dropped the
+// sign check and handed back negative numbers after `-seed`.
+let seed = 12345;
+fn next(): int {
+    seed = (seed * 1103515245 + 12345) % 2147483647;
+    if (seed < 0) { seed = -seed; }
+    return seed;
+}
+
+fn main() {
+    let max = 2147483647;
+    let min = add(max, 1);
+    io.println("max_plus_one=", min);
+    io.println("min_minus_one=", add(min, -1));
+    io.println("mul_wraps_to_zero=", mul(65536, 65536));
+    io.println("mul_wraps=", mul(1103515245, 12345));
+    io.println("neg_min_is_min=", -min);
+
+    // Counting up from near the top must leave the loop when it wraps
+    // negative; an optimizer free to assume no overflow may never exit.
+    let steps = 0;
+    let x = add(max, -3);
+    while (x > 0) { x = add(x, 1); steps = steps + 1; }
+    io.println("loop_steps=", steps);
+
+    let lmax: long = 9223372036854775807;
+    io.println("long_max_plus_one=", addl(lmax, 1));
+
+    let negatives = 0;
+    let last = 0;
+    for (i in 0..<1000) {
+        last = next();
+        if (last < 0) { negatives = negatives + 1; }
+    }
+    io.println("lcg_negatives=", negatives);
+    io.println("lcg_last=", last);
+}

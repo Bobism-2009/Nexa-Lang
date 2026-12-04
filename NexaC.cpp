@@ -1706,6 +1706,7 @@ static std::string nexaWasmCompileCmd(
     cmd += " -std=c++17 ";
     cmd += opt;
     cmd += " -DNEXA_WASM=1";
+    cmd += " -fwrapv";  // a Nexa int wraps on overflow, as in a native build
     if (tool.kind == WasmKind::Emscripten || tool.cxx.find("clang") != std::string::npos) {
         cmd += " -Wno-parentheses-equality -Wno-return-type-c-linkage";
     }
@@ -2451,6 +2452,10 @@ static std::string nexaBuildCompileCmd(
     // '\x80' is -128 on a Raspberry Pi too. (Windows, macOS and x86 are signed already.)
     cmd += " -fsigned-char";
 #endif
+    // A Nexa int wraps on overflow (two's complement), on every platform. C++ leaves
+    // signed overflow undefined, and an optimizer that assumes it never happens can
+    // drop a check like `if (x < 0) x = -x;` after an overflowing multiply.
+    cmd += " -fwrapv";
     // Size/perf: drop machinery the generated code provably never uses. RTTI is never emitted
     // by the transpiler; exceptions/unwind tables are only needed for try/catch, throw, std::stoi,
     // or inline_cpp. Stripping them removes .eh_frame and RTTI metadata (smaller, no perf cost).

@@ -343,6 +343,12 @@ VARIABLES
     gives the range (-32768 to 32767), not a value that wraps. A hex or octal
     literal may be the bit pattern of the unsigned type of the same width:
     let mask: int = 0xFFFFFFFF; is -1. size_t is 32 bits on wasm.
+    Arithmetic that runs past a signed type's range wraps around, two's
+    complement, on every target: an int at 2147483647 plus 1 is -2147483648,
+    and a long wraps the same way at 64 bits. It is defined, so the compiler
+    may not assume it never happens -- a loop that counts up until its int
+    turns negative does stop, and x < 0 after an overflow is still checked.
+    (Unsigned types wrap as they always have, at their width.)
     string: let s = "hello";  let name: string = io.readln();  let msg: string;
     bool:   let ok = true;  let flag: bool = false;  let b: bool;
             As text -- printed, joined with +, in an f-string -- a bool is true

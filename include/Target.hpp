@@ -1078,6 +1078,7 @@ inline void buildProgram(const Spec& s, const std::string& cppPath, const std::s
     std::vector<std::string> cc = {tc.cxx, "--target=" + s.triple};
     for (const std::string& f : s.programFlags) cc.push_back(expand(f, vars));
     cc.push_back(o.opt);
+    cc.push_back("-fwrapv");  // a Nexa int wraps on overflow, as in a native build
     if (o.debug) cc.push_back("-g");
     if (!o.exceptions) cc.push_back("-fno-exceptions");
     if (!o.rtti) cc.push_back("-fno-rtti");
