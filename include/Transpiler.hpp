@@ -7453,6 +7453,8 @@ private:
         if (semNameChecks_) semCheckTypeNames();
         semCheckShapePlaces();
         semCheckPrivInPublic();
+        semLooseNames_.clear();
+        for (const AstNode& n : ast_) semNoteLooseNames(n);
 
         std::set<std::string> seenGlobals;
         for (const AstNode& n : ast_) {
@@ -7882,6 +7884,7 @@ private:
                 for (const AstNode& c : s.children) semExpr(c);
                 if (s.type == AstNode::Type::Assignment && s.children.size() == 1) {
                     semCheckIntLiteralFits(s.children[0], lookupNexaDecl(s.value), "'" + s.value + "'");
+                    semCheckAssignValue(s);
                 }
                 break;
             case AstNode::Type::IoPrint:
@@ -9464,7 +9467,16 @@ private:
                 if (a == "string" || b == "string") return "string";  // concatenation
                 return "";
             }
-            default: return "";
+            default: {
+                // What the transpiler infers for anything else (lines[0], a call, a
+                // method). "int" is also its guess when it cannot see in, so only a
+                // string or a struct answer is taken as definite.
+                if (semMaybeForeign(e)) return "";
+                const std::string t = inferExprNexaType(e);
+                if (t == "string") return "string";
+                if (isStructDeclType(t)) return "struct";
+                return "";
+            }
         }
     }
 
@@ -9484,14 +9496,44 @@ private:
         } else if (v.initFromDllLoad) {
             return;
         }
-        if (initCat.empty() || initCat == declCat) return;
-
-        const bool declScalar = semIsScalarCat(declCat);
-        const bool initScalar = semIsScalarCat(initCat);
-        if (declScalar && initScalar) return;  // implicit numeric conversion
-
+        if (!semCatsClash(declCat, initCat)) return;
         semError(v, "Type mismatch: '" + v.value + "' is declared " + semTypeLabel(v.declType) +
-                    " but the initializer is " + semCatLabel(initCat));
+                    " but the initializer is " + semCatLabel(initCat) + semConvertHint(declCat, initCat));
+    }
+
+    // A number read from text is the usual case: say how to turn it into one.
+    static std::string semConvertHint(const std::string& want, const std::string& got) {
+        if (got != "string") return "";
+        if (want == "int") return "; convert it with io.to_int(...) or io.parse_int(...)";
+        if (want == "float") return "; convert it with io.to_float(...) or io.parse_float(...)";
+        return "";
+    }
+
+    // `let x;` with no type takes what it is given (it is a string in C++, the
+    // checker's record says int): such names, at any depth, are not checked.
+    std::set<std::string> semLooseNames_;
+    void semNoteLooseNames(const AstNode& n) {
+        if (n.type == AstNode::Type::Variable && n.initUninitialized && n.declType.empty()) {
+            semLooseNames_.insert(n.value);
+        }
+        for (const AstNode& c : n.children) semNoteLooseNames(c);
+    }
+
+    static bool semCatsClash(const std::string& want, const std::string& got) {
+        if (want.empty() || got.empty() || want == got) return false;
+        return !(semIsScalarCat(want) && semIsScalarCat(got));  // implicit numeric conversion
+    }
+
+    // `x = value` where x's type and the value's are clearly incompatible, as for a
+    // `let`: name = lines[0] into an int would otherwise reach clang as C++ errors.
+    void semCheckAssignValue(const AstNode& s) {
+        if (s.children.size() != 1 || semLooseNames_.count(s.value)) return;
+        const std::string t = lookupNexaDecl(s.value);
+        const std::string want = semCategoryOfType(t);
+        const std::string got = semCategoryOfExpr(s.children[0]);
+        if (!semCatsClash(want, got)) return;
+        semError(s, "Type mismatch: '" + s.value + "' is " + semTypeLabel(t) +
+                    " and cannot be assigned " + semCatLabel(got) + semConvertHint(want, got));
     }
 
     static std::string semTypeLabel(const std::string& t) {

@@ -1,0 +1,6 @@
+#include <std/file>
+
+fn main() {
+    let rows = file.lines("SaveData.dat");
+    let speed: float = rows[2];
+}

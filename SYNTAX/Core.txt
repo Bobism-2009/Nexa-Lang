@@ -1025,13 +1025,17 @@ COMPILE-TIME CHECKS
   - Undefined name:        io.println(nope);      // no `let nope` in scope
   - Redeclaration:         let x = 1; let x = 2;  // same scope
   - Initializer mismatch:  let x: int = "hello";  // string vs numeric
+  - Assignment mismatch:   race = lines[1];       // race is an int, lines[1] a string;
+                                                  // convert with io.to_int(lines[1])
   - Unknown struct field:  p.zz = 5;              // struct P has no zz
   - Stray break/continue:  break;                 // outside any loop or switch
 
   What stays legal:
   - Shadowing a name in a nested block, a loop body, a lambda, or over a
     parameter — those are new scopes, not redeclarations.
-  - Implicit numeric conversions in a typed let: let f: float = 3;
+  - Implicit numeric conversions in a typed let or an assignment:
+    let f: float = 3;
+  - Any value into a `let x;` declared with neither a type nor a value.
   - break inside a switch with no loop around it; continue inside a switch
     that is inside a loop.
 

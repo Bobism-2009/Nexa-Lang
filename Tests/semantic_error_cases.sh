@@ -186,7 +186,7 @@ fn main() {
 
 # --- initializer type mismatches -------------------------------------------
 expect_error "string into int" \
-    "Type mismatch: '"'x'"' is declared '"'int'"' but the initializer is a string at line 3" \
+    "Type mismatch: '"'x'"' is declared '"'int'"' but the initializer is a string; convert it with io.to_int(...) or io.parse_int(...) at line 3" \
     '#include <std/io>
 fn main() {
     let x: int = "hello";

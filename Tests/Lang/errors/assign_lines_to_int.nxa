@@ -1,0 +1,10 @@
+#include <std/file>
+
+let PlayerName: string = "";
+let PlayerRace: int = 0;
+
+fn main() {
+    let Raw_SaveData = file.lines("SaveData.dat");
+    PlayerName = Raw_SaveData[0];
+    PlayerRace = Raw_SaveData[1];
+}

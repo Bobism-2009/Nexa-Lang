@@ -1,0 +1,5 @@
+fn main() {
+    let name: string = "Ada";
+    let n: int = 0;
+    n = name + "!";
+}

@@ -1,0 +1,1 @@
+Type mismatch: 'n' is 'int' and cannot be assigned a string; convert it with io.to_int(...) or io.parse_int(...) at line 4

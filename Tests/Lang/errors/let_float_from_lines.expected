@@ -1,0 +1,1 @@
+Type mismatch: 'speed' is declared 'float' but the initializer is a string; convert it with io.to_float(...) or io.parse_float(...) at line 5
