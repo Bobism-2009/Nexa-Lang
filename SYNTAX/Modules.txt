@@ -2781,6 +2781,21 @@ PACKAGES (nexapkg)
                      "x11", "targets", "dependencies": { "include/path": "source" } }
     dll / dllOutput - Optional. NexaC build also compiles that .nxa as a .dll (Windows),
                       .dylib (macOS), or .so (Linux), with names preserved for dll.call.
+                      Named after the .nxa unless "dllOutput" names it:
+                        "dll": "src/plugin.nxa", "dllOutput": "Plugin"
+                      For several libraries, "dll" is a list. Each entry is a path,
+                      or { "source", "output" } to name that one:
+                        "dll": [
+                          "src/dll/DataHandlers.nxa",
+                          { "source": "src/dll/Net.nxa", "output": "NetPlugin" }
+                        ]
+                      "dllOutput" only goes with a single path. The list is checked
+                      before anything is built: a missing source, an entry with no
+                      "source", or two libraries that would get the same name stop
+                      the build at once. A library that fails to compile does not
+                      stop the others; the build still ends non-zero.
+                      Libraries are built for this machine only: the builds in
+                      "targets" are programs.
     targets         - Optional. Other platforms "NexaC build" should produce as
                       well as this machine's, so what a project ships is written
                       down beside its name instead of being a command somebody

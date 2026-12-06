@@ -276,7 +276,7 @@ Use an installed package with an angle-bracket include:
 
 | File | Purpose |
 |------|---------|
-| `nexapkg.json` | Manifest: `name`, `entry`, `output`, optional `dll` / `dllOutput`, `x11`, `targets`, `dependencies` |
+| `nexapkg.json` | Manifest: `name`, `entry`, `output`, optional `dll` (one library, or a list) / `dllOutput`, `x11`, `targets`, `dependencies` |
 | `nexapkg.lock` | Resolved git commit per dependency — commit it for reproducible builds |
 
 A `user/repo@tag` dependency is reproducible by tag; the lockfile additionally records the exact

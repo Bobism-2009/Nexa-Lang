@@ -160,6 +160,85 @@ static std::string findStringField(const std::string& content, const std::string
     return val;
 }
 
+static bool jsonSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+// Just past the ':' of one of the outermost object's own keys, or npos. Keys
+// inside nested objects and lists -- a "dll" entry's "output" -- are not the
+// manifest's, and a plain find() would take them for it.
+static size_t findTopKey(const std::string& s, const std::string& key) {
+    int depth = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '"') {
+            std::string k;
+            parseJsonString(s, i, k);
+            if (depth == 1) {
+                size_t j = i;
+                while (j < s.size() && jsonSpace(s[j])) j++;
+                if (j < s.size() && s[j] == ':') {
+                    if (k == key) return j + 1;
+                    i = j + 1;
+                }
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') depth++;
+        else if (c == '}' || c == ']') depth--;
+        i++;
+    }
+    return std::string::npos;
+}
+
+// Where the JSON value starting at s[i] ends: past its closing quote or bracket.
+static size_t jsonValueEnd(const std::string& s, size_t i) {
+    if (i >= s.size()) return i;
+    if (s[i] == '"') {
+        std::string skip;
+        parseJsonString(s, i, skip);
+        return i;
+    }
+    if (s[i] != '{' && s[i] != '[') {
+        while (i < s.size() && s[i] != ',' && s[i] != '}' && s[i] != ']' && !jsonSpace(s[i])) i++;
+        return i;
+    }
+    int depth = 0;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '"') {
+            std::string skip;
+            parseJsonString(s, i, skip);
+            continue;
+        }
+        if (c == '{' || c == '[') depth++;
+        else if ((c == '}' || c == ']') && --depth == 0) return i + 1;
+        i++;
+    }
+    return i;
+}
+
+static std::string topStringField(const std::string& s, const std::string& key) {
+    size_t i = findTopKey(s, key);
+    if (i == std::string::npos) return "";
+    while (i < s.size() && jsonSpace(s[i])) i++;
+    std::string v;
+    if (i < s.size() && s[i] == '"') parseJsonString(s, i, v);
+    return v;
+}
+
+static std::vector<std::string> topStringArray(const std::string& s, const std::string& key) {
+    size_t i = findTopKey(s, key);
+    if (i == std::string::npos) return {};
+    // findStringArray reads from the key on: hand it the key and what follows.
+    return findStringArray("\"" + key + "\"" + s.substr(i), key);
+}
+
+// One shared library "NexaC build" makes: "dll" in nexapkg.json.
+struct DllSpec {
+    std::string source; // the .nxa, relative to the project
+    std::string output; // base name or path; empty means the source's stem
+};
+
 // ----------------------------------------------------------------------------
 // Manifest (nexapkg.json)
 // ----------------------------------------------------------------------------
@@ -168,8 +247,18 @@ struct Manifest {
     std::string version;
     std::string entry;   // .nxa entry file for NexaC build (e.g. main.nxa)
     std::string output;  // executable base name or path for NexaC build (-o)
-    std::string dll;       // .nxa to compile as a shared library (.dll / .so / .dylib)
-    std::string dllOutput; // library base name or path (default: stem of dll)
+    // "dll": the shared libraries (.dll / .so / .dylib) to build beside the
+    // program. One path, with "dllOutput" naming it if its stem should not:
+    //     "dll": "src/plugin.nxa", "dllOutput": "Plugin"
+    // or a list of paths and { "source", "output" } objects:
+    //     "dll": ["src/a.nxa", { "source": "src/b.nxa", "output": "B" }]
+    std::vector<DllSpec> dlls;
+    // The "dll" value (and "dllOutput") exactly as written, so nexapkg rewriting
+    // the manifest keeps the list -- and its layout -- even when it is malformed.
+    std::string dllRaw;
+    std::string dllOutputRaw;
+    // What is wrong with "dll", one line each; "NexaC build" refuses to go on.
+    std::vector<std::string> dllProblems;
     // Build settings live here rather than behind command-line flags: how a
     // project is built is a property of the project, not of the line someone
     // happened to type.
@@ -219,21 +308,87 @@ struct Manifest {
     }
 };
 
+static void readDlls(const std::string& content, Manifest& m) {
+    m.dlls.clear();
+    m.dllProblems.clear();
+    m.dllRaw.clear();
+    m.dllOutputRaw.clear();
+    std::string dllOutput;
+    size_t o = findTopKey(content, "dllOutput");
+    if (o != std::string::npos) {
+        while (o < content.size() && jsonSpace(content[o])) o++;
+        m.dllOutputRaw = content.substr(o, jsonValueEnd(content, o) - o);
+        if (o < content.size() && content[o] == '"') parseJsonString(content, o, dllOutput);
+        else m.dllProblems.push_back("\"dllOutput\" must be a string");
+    }
+    size_t i = findTopKey(content, "dll");
+    if (i == std::string::npos) {
+        if (o != std::string::npos) m.dllProblems.push_back("\"dllOutput\" names a library, but there is no \"dll\"");
+        return;
+    }
+    while (i < content.size() && jsonSpace(content[i])) i++;
+    const size_t end = jsonValueEnd(content, i);
+    m.dllRaw = content.substr(i, end - i);
+    if (i < content.size() && content[i] == '"') {
+        DllSpec d;
+        parseJsonString(content, i, d.source);
+        d.output = dllOutput;
+        if (d.source.empty()) m.dllProblems.push_back("\"dll\" is empty");
+        else m.dlls.push_back(d);
+        return;
+    }
+    if (i >= content.size() || content[i] != '[') {
+        m.dllProblems.push_back("\"dll\" must be a path or a list of them");
+        return;
+    }
+    if (o != std::string::npos) {
+        m.dllProblems.push_back("\"dllOutput\" goes with a single \"dll\"; in a list, name each one with "
+                                "{ \"source\": \"...\", \"output\": \"...\" }");
+    }
+    i++;
+    int n = 0;
+    while (i < end) {
+        while (i < end && (jsonSpace(content[i]) || content[i] == ',')) i++;
+        if (i >= end || content[i] == ']') break;
+        n++;
+        const size_t itemEnd = jsonValueEnd(content, i);
+        DllSpec d;
+        if (content[i] == '"') {
+            parseJsonString(content, i, d.source);
+        } else if (content[i] == '{') {
+            const std::string obj = content.substr(i, itemEnd - i);
+            d.source = topStringField(obj, "source");
+            d.output = topStringField(obj, "output");
+        } else {
+            m.dllProblems.push_back("\"dll\" entry " + std::to_string(n) +
+                                    " must be a path or { \"source\": \"...\", \"output\": \"...\" }");
+            i = itemEnd;
+            continue;
+        }
+        i = itemEnd;
+        if (d.source.empty()) {
+            m.dllProblems.push_back("\"dll\" entry " + std::to_string(n) + " has no \"source\"");
+            continue;
+        }
+        m.dlls.push_back(d);
+    }
+    if (n == 0) m.dllProblems.push_back("\"dll\" is an empty list");
+}
+
 static bool readManifest(const fs::path& path, Manifest& m) {
     std::ifstream f(path);
     if (!f) return false;
     std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     f.close();
 
-    std::string nm = findStringField(content, "name");
+    std::string nm = topStringField(content, "name");
     if (!nm.empty()) m.name = nm;
-    m.version = findStringField(content, "version");
-    m.entry = findStringField(content, "entry");
-    m.output = findStringField(content, "output");
-    m.dll = findStringField(content, "dll");
-    m.dllOutput = findStringField(content, "dllOutput");
-    m.x11 = findStringField(content, "x11");
-    m.targets = findStringArray(content, "targets");
+    m.version = topStringField(content, "version");
+    m.entry = topStringField(content, "entry");
+    m.output = topStringField(content, "output");
+    m.x11 = topStringField(content, "x11");
+    m.targets = topStringArray(content, "targets");
+    readDlls(content, m);
 
     m.deps.clear();
     size_t i = content.find("\"dependencies\"");
@@ -264,8 +419,8 @@ static void writeManifest(const fs::path& path, const Manifest& m) {
     if (!m.version.empty()) out << "  \"version\": \"" << jsonEscape(m.version) << "\",\n";
     if (!m.entry.empty()) out << "  \"entry\": \"" << jsonEscape(m.entry) << "\",\n";
     if (!m.output.empty()) out << "  \"output\": \"" << jsonEscape(m.output) << "\",\n";
-    if (!m.dll.empty()) out << "  \"dll\": \"" << jsonEscape(m.dll) << "\",\n";
-    if (!m.dllOutput.empty()) out << "  \"dllOutput\": \"" << jsonEscape(m.dllOutput) << "\",\n";
+    if (!m.dllRaw.empty()) out << "  \"dll\": " << m.dllRaw << ",\n";
+    if (!m.dllOutputRaw.empty()) out << "  \"dllOutput\": " << m.dllOutputRaw << ",\n";
     if (!m.x11.empty()) out << "  \"x11\": \"" << jsonEscape(m.x11) << "\",\n";
     if (!m.targets.empty()) {
         out << "  \"targets\": [";

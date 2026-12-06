@@ -21,6 +21,10 @@
 #              and carries on past a target that fails while still ending in a
 #              non-zero exit. The cross-compiles themselves need an installed
 #              target, so that layer is skipped when none is.
+#   dll        "dll" takes one path or a list of paths and { "source", "output" }
+#              objects; every one is built, an "output" inside a list entry is
+#              not taken for the program's, mistakes in the list fail before
+#              anything is built, and the list survives nexapkg rewriting.
 #
 # The link line the setting chooses is Linux's, and is not exercised here:
 # this runs where it runs. What it pins down is that the value is read,
@@ -215,6 +219,87 @@ if grep -q '"targets"' "$WORK/proj/nexapkg.json" &&
     echo "ok targets: the list survives nexapkg rewriting the manifest"
 else
     echo "FAIL targets: the list was lost when nexapkg rewrote the manifest"
+    sed 's/^/  /' "$WORK/proj/nexapkg.json"
+    fails=$((fails + 1))
+fi
+
+# ---------------------------------------------------------------------------
+# dll: the libraries one "NexaC build" makes beside the program.
+# ---------------------------------------------------------------------------
+mkdir -p "$WORK/proj/src/lib"
+for n in A B; do
+    printf '#include <std/io>\nfn Hi() {\n    io.println("%s");\n}\n' "$n" > "$WORK/proj/src/lib/$n.nxa"
+done
+dll_manifest() {  # dll_manifest <json-value-for-dll>
+    printf '{\n  "name": "proj",\n  "dll": %s,\n  "entry": "src/main.nxa",\n  "output": "app",\n  "dependencies": {}\n}\n' \
+        "$1" > "$WORK/proj/nexapkg.json"
+}
+has_lib() { [ -f "$WORK/proj/$1.dll" ] || [ -f "$WORK/proj/$1.so" ] || [ -f "$WORK/proj/$1.dylib" ]; }
+
+# "dll" comes before the program's "output" on purpose: the entry's own
+# "output" must not be read as the program's.
+dll_manifest '["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "Bee" }]'
+rm -f "$WORK/proj"/app "$WORK/proj"/app.exe "$WORK/proj"/A.* "$WORK/proj"/Bee.*
+out=$(cd "$WORK/proj" && "$NEXAC" build . 2>&1)
+if [ $? -ne 0 ]; then
+    echo "FAIL dll: a list of two libraries did not build"
+    printf '%s\n' "$out" | sed 's/^/  /' | tail -5
+    fails=$((fails + 1))
+elif ! has_lib A || ! has_lib Bee; then
+    echo "FAIL dll: not every library in the list was built"
+    ls "$WORK/proj" | sed 's/^/  /'
+    fails=$((fails + 1))
+elif [ ! -f "$WORK/proj/app" ] && [ ! -f "$WORK/proj/app.exe" ]; then
+    echo "FAIL dll: an \"output\" in a dll entry was taken for the program's"
+    ls "$WORK/proj" | sed 's/^/  /'
+    fails=$((fails + 1))
+else
+    echo "ok dll: a list builds every library, each under its own name"
+fi
+
+# One path, named by "dllOutput", as before lists.
+dll_manifest '"src/lib/A.nxa", "dllOutput": "Single"'
+rm -f "$WORK/proj"/Single.*
+if (cd "$WORK/proj" && "$NEXAC" build . > "$WORK/d.log" 2>&1) && has_lib Single; then
+    echo "ok dll: a single path with dllOutput still builds"
+else
+    echo "FAIL dll: a single path with dllOutput no longer builds"
+    tail -5 "$WORK/d.log" | sed 's/^/  /'
+    fails=$((fails + 1))
+fi
+
+# Mistakes fail at once, by name, before anything is built.
+dll_bad() {  # dll_bad <label> <json-value> <text-the-error-names>
+    dll_manifest "$2"
+    rm -f "$WORK/proj"/app "$WORK/proj"/app.exe
+    out=$(cd "$WORK/proj" && "$NEXAC" build . 2>&1)
+    if [ $? -eq 0 ]; then
+        echo "FAIL dll: $1 built anyway"
+        fails=$((fails + 1))
+    elif ! printf '%s\n' "$out" | grep -qF "$3"; then
+        echo "FAIL dll: $1 failed without saying \"$3\""
+        printf '%s\n' "$out" | sed 's/^/  /' | tail -5
+        fails=$((fails + 1))
+    elif [ -f "$WORK/proj/app" ] || [ -f "$WORK/proj/app.exe" ]; then
+        echo "FAIL dll: $1 failed only after building the program"
+        fails=$((fails + 1))
+    else
+        echo "ok dll: $1 is refused before building"
+    fi
+}
+dll_bad "a missing source" '["src/lib/A.nxa", "src/lib/Nope.nxa"]' "Nope.nxa"
+dll_bad "an empty list" '[]' "empty list"
+dll_bad "an entry with no source" '[{ "output": "X" }]' "no \"source\""
+dll_bad "two libraries with one name" '["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "A" }]' "would both be built as"
+dll_bad "dllOutput beside a list" '["src/lib/A.nxa"], "dllOutput": "X"' "goes with a single"
+
+# The list, as written, has to survive nexapkg rewriting the manifest.
+dll_manifest '["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "Bee" }]'
+(cd "$WORK/proj" && "$NEXAC" nexapkg add "file:../dep" . > "$WORK/a3.log" 2>&1)
+if grep -qF '{ "source": "src/lib/B.nxa", "output": "Bee" }' "$WORK/proj/nexapkg.json"; then
+    echo "ok dll: the list survives nexapkg rewriting the manifest"
+else
+    echo "FAIL dll: the list was changed when nexapkg rewrote the manifest"
     sed 's/^/  /' "$WORK/proj/nexapkg.json"
     fails=$((fails + 1))
 fi

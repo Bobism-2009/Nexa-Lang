@@ -142,30 +142,65 @@ static int doBuild(const std::string& dir) {
     } else {
         outBase = (base / entryPath.stem()).string();
     }
+    // "dll": every library is checked before anything is built, so a typo in
+    // the list fails at once instead of after a long build.
+    std::vector<std::pair<fs::path, std::string>> libs; // source, output base
+    {
+        bool bad = false;
+        for (const std::string& p : manifest.dllProblems) {
+            std::cerr << "[Nexa] Error: nexapkg.json: " << p << "\n";
+            bad = true;
+        }
+        for (const nexa::pkg::DllSpec& d : manifest.dlls) {
+            fs::path src = base / d.source;
+            if (!fs::exists(src)) {
+                std::cerr << "[Nexa] Error: DLL source not found: " << src.string() << "\n";
+                bad = true;
+                continue;
+            }
+            std::string out;
+            if (!d.output.empty()) {
+                fs::path p(d.output);
+                out = p.is_absolute() ? p.string() : (base / p).string();
+            } else {
+                out = (base / src.stem()).string();
+            }
+            // Two libraries written to one name: the second would replace the first.
+            const std::string key = fs::absolute(out).lexically_normal().string();
+            for (const auto& l : libs) {
+                if (fs::absolute(l.second).lexically_normal().string() == key) {
+                    std::cerr << "[Nexa] Error: nexapkg.json: " << l.first.filename().string() << " and "
+                              << src.filename().string() << " would both be built as " << fs::path(out).filename().string()
+                              << "; name one of them with { \"source\": \"...\", \"output\": \"...\" }\n";
+                    bad = true;
+                }
+            }
+            libs.emplace_back(src, out);
+        }
+        if (bad) return 1;
+    }
+
     int exeRet = runNexaCChild("\"" + entry + "\" -o \"" + outBase + "\"");
     if (exeRet != 0) return exeRet;
 
-    if (!manifest.dll.empty()) {
-        fs::path dllSrc = base / manifest.dll;
-        if (!fs::exists(dllSrc)) {
-            std::cerr << "[Nexa] Error: DLL source not found: " << dllSrc.string() << "\n";
-            return 1;
-        }
-        std::string dllOut;
-        if (!manifest.dllOutput.empty()) {
-            fs::path p(manifest.dllOutput);
-            dllOut = p.is_absolute() ? p.string() : (base / p).string();
-        } else {
-            dllOut = (base / dllSrc.stem()).string();
-        }
+    // Like "targets": a library that fails does not stop the others, and the
+    // build still ends non-zero.
+    int libFailed = 0;
+    for (const auto& l : libs) {
 #ifdef _WIN32
         const char* libFlag = "--dll";
 #else
         const char* libFlag = "--shared";
 #endif
         // --preserve-names so dll.call(h, "SaveSettings") uses the Nexa function name.
-        int dllRet = runNexaCChild("\"" + dllSrc.string() + "\" " + libFlag + " --preserve-names -o \"" + dllOut + "\"");
-        if (dllRet != 0) return dllRet;
+        if (runNexaCChild("\"" + l.first.string() + "\" " + libFlag + " --preserve-names -o \"" + l.second + "\"") != 0) {
+            if (libs.size() > 1) std::cerr << "[Nexa] Error: the library " << l.first.filename().string() << " failed\n";
+            libFailed++;
+        }
+    }
+    if (libFailed > 0) {
+        if (libs.size() > 1) std::cerr << "[Nexa] " << libFailed << " of " << libs.size() << " libraries failed\n";
+        return 1;
     }
 
     // "targets" in nexapkg.json: the other platforms this project ships, built
