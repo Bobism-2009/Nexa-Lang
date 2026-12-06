@@ -53,6 +53,9 @@
 #              errors are NexaC's own and not C++ exceptions, is under 16KB
 #              (it was 62-68KB with the exception runtime).
 #
+#   maximize   Windows and Linux: a program that calls os.maximizeconsolewindow
+#              is built (not run) under 8KB on Windows and 16KB on Linux.
+#
 #   sh Tests/binary_size_cases.sh           (from the repo root)
 #
 # Usage: Tests/binary_size_cases.sh [path-to-NexaC]
@@ -490,6 +493,13 @@ if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     size_guard gfx_threads 57344 "$WORK/gfx_threads.nxa"
     printf '#include <std/ui>\nfn main() {\n    if (ui.open("u", 200, 100) == 0) { return; }\n    while (!gfx.closed()) {\n        gfx.poll();\n        ui.background();\n        if (ui.button(10, 10, 80, 24, "OK")) { break; }\n        gfx.present();\n    }\n}\n' > "$WORK/ui_button.nxa"
     size_guard ui_button 147456 "$WORK/ui_button.nxa"
+fi
+# os.maximizeconsolewindow: ShowWindow on Windows; on Linux the xterm escape and
+# a few X11 requests of its own, not the gfx client: 9.6KB on x86-64. Built,
+# not run -- run, it would maximize the terminal the suite is in.
+printf '#include <std/os>\n#include <std/io>\nfn main() {\n    os.maximizeconsolewindow();\n    io.println("hi");\n}\n' > "$WORK/maximize.nxa"
+if [ "$WINDOWS" = 1 ]; then size_guard maximize 8192 "$WORK/maximize.nxa"
+elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard maximize 16384 "$WORK/maximize.nxa"
 fi
 
 echo

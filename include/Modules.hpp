@@ -18,6 +18,7 @@
 #include "ResultRuntime.hpp"
 #include "SocketPlatform.hpp"
 #include "TcpRuntime.hpp"
+#include "os_maximize.inc"
 #include "UdpRuntime.hpp"
 
 namespace nexa {
@@ -42,6 +43,7 @@ public:
         bool osExeDir = false;
         bool osGetProcessId = false;
         bool osWindowControl = false;
+        bool osMaximizeConsole = false;  // os.maximizeconsolewindow: the off-Windows half
         bool osMessageBox = false;
         bool osGrepKeys = false;
         bool osKeyPressed = false;
@@ -1463,6 +1465,7 @@ public:
             out += "}\n";
         }
         if (hasOs() && usage.osWindowControl) {
+            if (usage.osMaximizeConsole) out += osMaximizeConsoleCpp();
             out += "static void __nexa_os_hide_console_window() {\n";
             out += "#ifdef _WIN32\n";
             out += "  HWND h = GetConsoleWindow(); if (h) ShowWindow(h, SW_HIDE);\n";
@@ -1481,6 +1484,13 @@ public:
             out += "static void __nexa_os_maximize_console_window() {\n";
             out += "#ifdef _WIN32\n";
             out += "  HWND h = GetConsoleWindow(); if (h) ShowWindow(h, SW_MAXIMIZE);\n";
+            if (usage.osMaximizeConsole) {
+                out += "#elif !defined(NEXA_WASM)\n";
+                out += "  if (isatty(1)) { std::fflush(stdout); (void)!write(1, \"\\x1b[9;1t\", 6); }\n";
+                out += "#if defined(__linux__)\n";
+                out += "  __nexa_os_maximize_x11();\n";
+                out += "#endif\n";
+            }
             out += "#endif\n";
             out += "}\n";
         }

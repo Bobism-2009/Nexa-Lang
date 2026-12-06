@@ -356,7 +356,10 @@ public:
                 case AstNode::Type::OsHideConsoleWindow:
                 case AstNode::Type::OsShowConsoleWindow:
                 case AstNode::Type::OsMinimizeConsoleWindow:
-                case AstNode::Type::OsMaximizeConsoleWindow: cppUsage.osWindowControl = true; break;
+                case AstNode::Type::OsMaximizeConsoleWindow:
+                    cppUsage.osWindowControl = true;
+                    if (n.type == AstNode::Type::OsMaximizeConsoleWindow) cppUsage.osMaximizeConsole = true;
+                    break;
                 case AstNode::Type::OsMessageBox: cppUsage.osMessageBox = true; break;
                 case AstNode::Type::OsLock: cppUsage.osLock = true; break;
                 case AstNode::Type::OsShutdown: cppUsage.osShutdown = true; break;

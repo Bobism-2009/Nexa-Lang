@@ -185,7 +185,17 @@ ARGUMENT TYPES
   os.hideconsolewindow()     - Hide console window (Windows)
   os.showconsolewindow()     - Show console window (Windows)
   os.minimizeconsolewindow() - Minimize console window (Windows)
-  os.maximizeconsolewindow() - Maximize console window (Windows)
+  os.maximizeconsolewindow() - Maximize the console / terminal window (Windows, Linux).
+                      Linux has no handle to a terminal's window, so it tries two ways:
+                      the xterm "maximize" escape (CSI 9;1 t) when stdout is a
+                      terminal, which terminals without the feature ignore; and on
+                      an X11 desktop, a request to the window manager for the
+                      terminal's window -- $WINDOWID (xterm, Konsole, xfce4-terminal),
+                      else the focused window if it belongs to the terminal this
+                      program runs in, never another program's. A terminal that is a
+                      native Wayland window (GNOME Terminal on a Wayland session) can
+                      only be reached by the escape, which it ignores. No display
+                      and no terminal: nothing happens, at once. About 5KB of code.
   os.messagebox(text, title) - Show message box (Windows)
   os.grepkeys() / os.getkey() - Wait for key press, return key as string (Windows)
   os.keypressed() - Non-blocking: returns 1 if key waiting, 0 otherwise (Windows)
