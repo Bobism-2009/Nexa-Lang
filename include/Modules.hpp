@@ -1493,7 +1493,7 @@ public:
                 out += "#elif !defined(NEXA_WASM)\n";
                 out += "  if (isatty(1)) { std::fflush(stdout); (void)!write(1, \"\\x1b[9;1t\", 6); }\n";
                 out += "#if defined(__linux__)\n";
-                out += "  __nexa_os_maximize_x11();\n";
+                out += "  __nexa_os_maximize_desktop();\n";
                 out += "#endif\n";
             }
             out += "#endif\n";

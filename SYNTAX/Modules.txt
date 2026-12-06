@@ -186,16 +186,27 @@ ARGUMENT TYPES
   os.showconsolewindow()     - Show console window (Windows)
   os.minimizeconsolewindow() - Minimize console window (Windows)
   os.maximizeconsolewindow() - Maximize the console / terminal window (Windows, Linux).
-                      Linux has no handle to a terminal's window, so it tries two ways:
-                      the xterm "maximize" escape (CSI 9;1 t) when stdout is a
-                      terminal, which terminals without the feature ignore; and on
-                      an X11 desktop, a request to the window manager for the
-                      terminal's window -- $WINDOWID (xterm, Konsole, xfce4-terminal),
-                      else the focused window if it belongs to the terminal this
-                      program runs in, never another program's. A terminal that is a
-                      native Wayland window (GNOME Terminal on a Wayland session) can
-                      only be reached by the escape, which it ignores. No display
-                      and no terminal: nothing happens, at once. About 5KB of code.
+                      Linux has no handle to a terminal's window, so it asks whoever
+                      manages the windows, as each desktop allows:
+                        - the xterm "maximize" escape (CSI 9;1 t), when stdout is a
+                          terminal (terminals without the feature ignore it);
+                        - X11 (and a terminal under XWayland): the window manager, for
+                          $WINDOWID (xterm, Konsole, xfce4-terminal) or else the
+                          focused window if it belongs to the terminal this program
+                          runs in -- never another program's;
+                        - Wayland, KDE Plasma: a KWin script, by D-Bus, maximizes the
+                          window of the terminal this program runs in;
+                        - Wayland, wlroots compositors (labwc -- Raspberry Pi OS --,
+                          Wayfire, Hyprland, ...): the focused window, through the
+                          foreign-toplevel protocol, and only when the program is in
+                          a terminal;
+                        - GNOME on Wayland lets no program maximize another's window:
+                          there only the escape remains.
+                      A terminal opened to run the program (a shortcut, foot -e) is
+                      waited for, up to a second, until its window is on screen.
+                      All of it is written into the program: nothing is linked or
+                      needs installing. No display and no terminal: nothing happens,
+                      at once. About 12KB of code on Linux.
   os.messagebox(text, title) - Show message box (Windows)
   os.grepkeys() / os.getkey() - Wait for one key press, unechoed and without Enter, and
                       return it by name: "Up" "Down" "Left" "Right" "Home" "End"

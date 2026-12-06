@@ -54,7 +54,7 @@
 #              (it was 62-68KB with the exception runtime).
 #
 #   maximize   Windows and Linux: a program that calls os.maximizeconsolewindow
-#              is built (not run) under 8KB on Windows and 16KB on Linux.
+#              is built (not run) under 8KB on Windows and 20KB on Linux.
 #
 #   grepkeys   The same for a program that reads a key with os.grepkeys.
 #
@@ -497,11 +497,12 @@ if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     size_guard ui_button 147456 "$WORK/ui_button.nxa"
 fi
 # os.maximizeconsolewindow: ShowWindow on Windows; on Linux the xterm escape and
-# a few X11 requests of its own, not the gfx client: 9.6KB on x86-64. Built,
-# not run -- run, it would maximize the terminal the suite is in.
+# hand-written X11, Wayland (wlroots) and D-Bus (KWin) requests, no client
+# library: 17.9KB on x86-64. Built, not run -- run, it would maximize the
+# terminal the suite is in.
 printf '#include <std/os>\n#include <std/io>\nfn main() {\n    os.maximizeconsolewindow();\n    io.println("hi");\n}\n' > "$WORK/maximize.nxa"
 if [ "$WINDOWS" = 1 ]; then size_guard maximize 8192 "$WORK/maximize.nxa"
-elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard maximize 16384 "$WORK/maximize.nxa"
+elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard maximize 20480 "$WORK/maximize.nxa"
 fi
 # os.grepkeys: _getch on Windows; on Linux a key mode of its own and the escape
 # sequences decoded to the Windows names: 9.8KB on x86-64. Built, not run.
