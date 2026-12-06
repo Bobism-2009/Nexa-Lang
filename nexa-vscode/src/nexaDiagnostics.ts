@@ -114,8 +114,9 @@ function tempCpp(filePath: string): string {
 }
 
 const QUOTE_INCLUDE_RE = /^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"/gm;
-/** Each file's quoted includes, resolved, kept while its mtime holds. */
-const includeCache = new Map<string, { mtime: number; includes: string[] }>();
+const MAIN_RE = /^[ \t]*fn[ \t]+main[ \t]*\(/m;
+/** Each file's quoted includes, resolved, and whether it has fn main(), kept while its mtime holds. */
+const includeCache = new Map<string, { mtime: number; includes: string[]; hasMain: boolean }>();
 
 function samePath(p: string): string {
   const n = path.resolve(p);
@@ -123,21 +124,30 @@ function samePath(p: string): string {
 }
 
 function includesOf(file: string): string[] {
+  return scan(file).includes;
+}
+
+function hasMain(file: string): boolean {
+  return scan(file).hasMain;
+}
+
+function scan(file: string): { includes: string[]; hasMain: boolean } {
+  const none = { includes: [], hasMain: false };
   let mtime: number;
   try {
     mtime = fs.statSync(file).mtimeMs;
   } catch {
-    return [];
+    return none;
   }
   const hit = includeCache.get(file);
   if (hit && hit.mtime === mtime) {
-    return hit.includes;
+    return hit;
   }
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return [];
+    return none;
   }
   const includes: string[] = [];
   const masked = maskComments(text);
@@ -153,8 +163,9 @@ function includesOf(file: string): string[] {
       }
     }
   }
-  includeCache.set(file, { mtime, includes });
-  return includes;
+  const entry = { mtime, includes, hasMain: MAIN_RE.test(masked) };
+  includeCache.set(file, entry);
+  return entry;
 }
 
 /**
@@ -199,7 +210,12 @@ export async function checkRootsFor(file: string): Promise<string[]> {
     }
   }
   // Files that only include each other in a ring have no top: check the direct includers.
-  return roots.length > 0 ? roots : (includedBy.get(me) ?? []).map((p) => real.get(p) ?? p);
+  const found = roots.length > 0 ? roots : (includedBy.get(me) ?? []).map((p) => real.get(p) ?? p);
+  // When a program (fn main()) includes the file, check it only through programs: a
+  // library file that includes it too, never built alone, would miss what the program
+  // includes for it (a <std/...> the program brings) and report errors that aren't.
+  const programs = found.filter((r) => hasMain(r));
+  return programs.length > 0 ? programs : found;
 }
 
 function rangeFor(doc: vscode.TextDocument | undefined, line: number | null): vscode.Range {

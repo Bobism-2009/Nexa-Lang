@@ -127,30 +127,38 @@ function tempCpp(filePath) {
     return path.join(os.tmpdir(), "nexa-vscode", `${base}-${process.pid}.cpp`);
 }
 const QUOTE_INCLUDE_RE = /^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"/gm;
-/** Each file's quoted includes, resolved, kept while its mtime holds. */
+const MAIN_RE = /^[ \t]*fn[ \t]+main[ \t]*\(/m;
+/** Each file's quoted includes, resolved, and whether it has fn main(), kept while its mtime holds. */
 const includeCache = new Map();
 function samePath(p) {
     const n = path.resolve(p);
     return process.platform === "win32" ? n.toLowerCase() : n;
 }
 function includesOf(file) {
+    return scan(file).includes;
+}
+function hasMain(file) {
+    return scan(file).hasMain;
+}
+function scan(file) {
+    const none = { includes: [], hasMain: false };
     let mtime;
     try {
         mtime = fs.statSync(file).mtimeMs;
     }
     catch {
-        return [];
+        return none;
     }
     const hit = includeCache.get(file);
     if (hit && hit.mtime === mtime) {
-        return hit.includes;
+        return hit;
     }
     let text = "";
     try {
         text = fs.readFileSync(file, "utf8");
     }
     catch {
-        return [];
+        return none;
     }
     const includes = [];
     const masked = (0, nexaIndex_1.maskComments)(text);
@@ -166,8 +174,9 @@ function includesOf(file) {
             }
         }
     }
-    includeCache.set(file, { mtime, includes });
-    return includes;
+    const entry = { mtime, includes, hasMain: MAIN_RE.test(masked) };
+    includeCache.set(file, entry);
+    return entry;
 }
 /**
  * The workspace files to check for `file`: the top files that include it (directly or
@@ -212,7 +221,12 @@ async function checkRootsFor(file) {
         }
     }
     // Files that only include each other in a ring have no top: check the direct includers.
-    return roots.length > 0 ? roots : (includedBy.get(me) ?? []).map((p) => real.get(p) ?? p);
+    const found = roots.length > 0 ? roots : (includedBy.get(me) ?? []).map((p) => real.get(p) ?? p);
+    // When a program (fn main()) includes the file, check it only through programs: a
+    // library file that includes it too, never built alone, would miss what the program
+    // includes for it (a <std/...> the program brings) and report errors that aren't.
+    const programs = found.filter((r) => hasMain(r));
+    return programs.length > 0 ? programs : found;
 }
 function rangeFor(doc, line) {
     const l = Math.max(0, (line ?? 1) - 1);
