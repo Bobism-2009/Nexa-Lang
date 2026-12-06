@@ -1,10 +1,12 @@
 #!/bin/sh
-# dll.load as a value, not only as a let's initializer.
+# dll.load as a value, and library functions that take strings.
 #
 #   assign   a handle declared at the top of a file, set later with
 #            h = dll.load(...), is usable in another function -- the pattern a
 #            program that loads a library once, on first use, needs.
 #   path     the path can be any string expression, not only a literal.
+#   inner    a library function that takes a string can be called from another
+#            function in the same library (it is exported taking a const char*).
 #   slice    a program whose dll.load is only ever a let's initializer carries
 #            no __nexa_dll_load: its C++ is what it was before.
 #
@@ -28,7 +30,10 @@ case "$(uname -s)" in
     *) LIBFLAG=--shared; EXT=so ;;
 esac
 
-printf '#include <std/io>\nfn Hi() {\n    io.println("hi from the library");\n}\n' > "$WORK/lib.nxa"
+# Show takes a string and Hi calls it from inside the library: there every
+# string parameter is the const char* dll.call passes, and the call has to
+# pass one too.
+printf '#include <std/io>\nfn Show(line: string) {\n    io.println(line);\n}\nfn Hi() {\n    let Who: string = "the library";\n    Show("hi from " + Who);\n}\n' > "$WORK/lib.nxa"
 cat > "$WORK/main.nxa" <<'EOF'
 #include <std/io>
 #include <std/dll>
@@ -65,6 +70,7 @@ else
     if [ "$out" = "hi from the library" ]; then
         echo "ok assign: a handle set by h = dll.load(...) works in another function"
         echo "ok path: the path was built at run time"
+        echo "ok inner: the library passed a string to its own function"
     else
         echo "FAIL assign: the program printed '$out'"
         fails=$((fails + 1))

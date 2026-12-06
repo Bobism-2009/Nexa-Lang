@@ -6227,6 +6227,14 @@ private:
                         e.children[i].type != AstNode::Type::ExprStringLiteral) {
                         arg += ".c_str()";
                     }
+                } else if (buildDll_ && varIsString && i < fn.paramNames.size() &&
+                           canonicalParamType(fn, i) == "string" &&
+                           e.children[i].type != AstNode::Type::ExprStringLiteral &&
+                           exprIsString(e.children[i], *varIsString)) {
+                    // In a library every string parameter is a const char*, the form
+                    // dll.call hands over, so a call from inside it passes one too.
+                    // The callee copies it into its own string first thing.
+                    arg = "(" + arg + ").c_str()";
                 }
                 s += arg;
             } else {
