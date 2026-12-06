@@ -200,7 +200,7 @@ Full detail: [`SYNTAX/CLI.txt`](SYNTAX/CLI.txt) or `NexaC --help`.
 | `NexaC file.nxa -o out` | Set output name |
 | `NexaC file.nxa --source out.cpp` | Emit C++ only |
 | `NexaC init [dir]` | Scaffold a project |
-| `NexaC build [dir]` | Build entry `.nxa` in directory |
+| `NexaC build [dir]` | Build the project; only what changed since the last build is rebuilt |
 | `NexaC --run` / `-r` | Build to temp binary and run |
 | `NexaC -p` / `--preserve-names` | Keep readable C++ symbol names |
 | `NexaC file.nxa --debug` / `-g` | Debuggable binary: `-g -O0`, nothing stripped, implies `--preserve-names`, plus sanitizer checks when the C++ compiler can link them. The debugger steps through your `.nxa` source, not the generated C++. With `--run` the binary is kept. Not valid with `--small` or `--wasm` |

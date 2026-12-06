@@ -46,6 +46,123 @@ static std::string getExePath() {
     return "";
 }
 
+// ---------------------------------------------------------------------------
+// "NexaC build" skips a step nothing has changed for.
+//
+// Each build it starts is told, by NEXA_BUILD_DEPS, where to write what went
+// into it: the file it made ("out") and every file it read ("in") -- the .nxa
+// and its includes, packages, C++ headers, --link inputs, shaders, the target's
+// spec. "NexaC build" keeps that list, with each file's time and size, in
+// .nexa/build/ beside the manifest. Next time the step is skipped only if the
+// output is still there and every input, the command, the NexaC binary and the
+// environment that steers the compiler are all as they were. Anything it cannot
+// account for -- a missing or unreadable record -- is a rebuild, never a skip.
+// ---------------------------------------------------------------------------
+static void nexaWriteBuildDeps(const std::string& output, const std::set<std::string>& sources,
+                               const std::vector<std::string>& extra) {
+    const char* to = std::getenv("NEXA_BUILD_DEPS");
+    if (!to || !*to) return;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    FILE* f = std::fopen(to, "wb");
+    if (!f) return;
+    std::fprintf(f, "out %s\n", fs::absolute(output, ec).string().c_str());
+    for (const std::string& s : sources) std::fprintf(f, "in %s\n", s.c_str());
+    for (const std::string& s : extra) std::fprintf(f, "in %s\n", fs::absolute(s, ec).string().c_str());
+    std::fclose(f);
+}
+
+// time and size of a file, or "-" for one that is not there.
+static std::string nexaFileStamp(const std::filesystem::path& p) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec)) return "-";
+    const auto t = fs::last_write_time(p, ec);
+    if (ec) return "?";
+    const auto size = fs::file_size(p, ec);
+    if (ec) return "?";
+    return std::to_string((long long)t.time_since_epoch().count()) + ":" + std::to_string((unsigned long long)size);
+}
+
+// Everything besides the files that decides what a step makes: its command,
+// this NexaC, the environment variables the compiler reads, and the
+// manifest's build settings.
+static std::string nexaBuildKey(const std::string& args, const std::string& settings) {
+    std::string key = args + "|nexac=" + nexaFileStamp(getExePath()) + "|" + settings;
+    static const char* const kEnv[] = {"NEXA_CXX", "NEXA_CXXFLAGS", "NEXA_LDFLAGS", "NEXA_NO_PCH", "NEXA_NO_SLIM",
+                                       "NEXA_NO_SLIM_ENTRY", "NEXA_TARGET_CLANG", "NEXA_WASM_CXX", "SOURCE_DATE_EPOCH",
+                                       "VULKAN_SDK", "WASI_SDK_PATH", "WASI_SYSROOT", "EMSDK", nullptr};
+    for (int i = 0; kEnv[i]; i++) {
+        if (const char* v = std::getenv(kEnv[i])) key += std::string("|") + kEnv[i] + "=" + v;
+    }
+    for (char& c : key) if (c == '\n' || c == '\r') c = ' ';
+    return key;
+}
+
+static std::string nexaBuildRecordName(const std::string& args) {
+    unsigned long long h = 1469598103934665603ULL;
+    for (unsigned char c : args) { h ^= c; h *= 1099511628211ULL; }
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%016llx", h);
+    return std::string(buf) + ".stamp";
+}
+
+// Whether the record says the step is done and nothing it used has changed.
+static bool nexaBuildIsCurrent(const std::filesystem::path& record, const std::string& key) {
+    std::ifstream in(record, std::ios::binary);
+    if (!in) return false;
+    std::string line;
+    if (!std::getline(in, line) || line != "nexa-build 1") return false;
+    if (!std::getline(in, line) || line != "key " + key) return false;
+    bool sawOut = false;
+    while (std::getline(in, line)) {
+        if (line.rfind("out ", 0) == 0) {
+            if (nexaFileStamp(line.substr(4)) == "-") return false;
+            sawOut = true;
+            continue;
+        }
+        // in <stamp> <path>
+        if (line.rfind("in ", 0) != 0) return false;
+        const size_t sp = line.find(' ', 3);
+        if (sp == std::string::npos) return false;
+        const std::string was = line.substr(3, sp - 3);
+        if (was == "?" || nexaFileStamp(line.substr(sp + 1)) != was) return false;
+    }
+    return sawOut;
+}
+
+// Turns what the build wrote into the record of it, with each input's stamp.
+static void nexaBuildRecord(const std::filesystem::path& deps, const std::filesystem::path& record,
+                            const std::string& key) {
+    std::ifstream in(deps, std::ios::binary);
+    if (!in) return;
+    std::string out = "nexa-build 1\nkey " + key + "\n";
+    std::string line;
+    bool sawOut = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("out ", 0) == 0) {
+            out += line + "\n";
+            sawOut = true;
+        } else if (line.rfind("in ", 0) == 0) {
+            out += "in " + nexaFileStamp(line.substr(3)) + " " + line.substr(3) + "\n";
+        }
+    }
+    in.close();
+    if (!sawOut) return;
+    std::ofstream o(record, std::ios::binary);
+    o << out;
+}
+
+static void nexaSetEnv(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    if (value.empty()) unsetenv(name);
+    else setenv(name, value.c_str(), 1);
+#endif
+}
+
 // Scan dir for .nxa file containing fn main() or fn __init__(). Prefer main, then main.nxa.
 static std::string findEntryFile(const std::filesystem::path& base) {
     namespace fs = std::filesystem;
@@ -118,6 +235,30 @@ static int doBuild(const std::string& dir) {
         nexa::pkg::readManifest(manifestPath, manifest);
     }
 
+    // One build of the program, a library or a target: skipped when its record
+    // in .nexa/build says nothing it is made from has changed.
+    const fs::path records = base / ".nexa" / "build";
+    const std::string settings = "x11=" + manifest.x11;
+    auto step = [&](const std::string& args, const std::string& label) -> int {
+        const std::string key = nexaBuildKey(args, settings);
+        const fs::path record = records / nexaBuildRecordName(args);
+        if (nexaBuildIsCurrent(record, key)) {
+            std::cout << "[Nexa] " << label << " is up to date\n" << std::flush;
+            return 0;
+        }
+        std::error_code ec;
+        fs::remove(record, ec);
+        fs::create_directories(records, ec);
+        const fs::path deps = record.string() + ".deps";
+        fs::remove(deps, ec);
+        nexaSetEnv("NEXA_BUILD_DEPS", ec ? std::string() : deps.string());
+        const int ret = runNexaCChild(args);
+        nexaSetEnv("NEXA_BUILD_DEPS", "");
+        if (ret == 0) nexaBuildRecord(deps, record, key);
+        fs::remove(deps, ec);
+        return ret;
+    };
+
     std::string entry;
     if (!manifest.entry.empty()) {
         fs::path entryPath = base / manifest.entry;
@@ -180,7 +321,7 @@ static int doBuild(const std::string& dir) {
         if (bad) return 1;
     }
 
-    int exeRet = runNexaCChild("\"" + entry + "\" -o \"" + outBase + "\"");
+    int exeRet = step("\"" + entry + "\" -o \"" + outBase + "\"", fs::path(outBase).filename().string());
     if (exeRet != 0) return exeRet;
 
     // Like "targets": a library that fails does not stop the others, and the
@@ -193,7 +334,8 @@ static int doBuild(const std::string& dir) {
         const char* libFlag = "--shared";
 #endif
         // --preserve-names so dll.call(h, "SaveSettings") uses the Nexa function name.
-        if (runNexaCChild("\"" + l.first.string() + "\" " + libFlag + " --preserve-names -o \"" + l.second + "\"") != 0) {
+        if (step("\"" + l.first.string() + "\" " + libFlag + " --preserve-names -o \"" + l.second + "\"",
+                 "The library " + fs::path(l.second).filename().string()) != 0) {
             if (libs.size() > 1) std::cerr << "[Nexa] Error: the library " << l.first.filename().string() << " failed\n";
             libFailed++;
         }
@@ -229,10 +371,15 @@ static int doBuild(const std::string& dir) {
         else if (low == "windows" || low == "win") flag = "--win";
         else flag = "--target \"" + t + "\"";
         const std::string outFor = outBase + "-" + low;
+        const std::string args = "\"" + entry + "\" " + flag + " -o \"" + outFor + "\"";
+        if (nexaBuildIsCurrent(records / nexaBuildRecordName(args), nexaBuildKey(args, settings))) {
+            std::cout << "[Nexa] The " << t << " build is up to date\n" << std::flush;
+            continue;
+        }
         // Flushed: the child writes straight to the console, so without this
         // the announcements all arrive after the builds they announce.
         std::cout << "[Nexa] Also building for " << t << "\n" << std::flush;
-        if (runNexaCChild("\"" + entry + "\" " + flag + " -o \"" + outFor + "\"") != 0) {
+        if (step(args, "The " + t + " build") != 0) {
             std::cerr << "[Nexa] Error: the " << t << " build failed\n";
             crossFailed++;
         }
@@ -3252,6 +3399,8 @@ int main(int argc, char* argv[]) {
         nexa::Modules modules;
         std::set<std::string> includedFiles;
         includedFiles.insert(absInputPath);  // prevent main from being included (circular)
+        // Files the build reads besides the .nxa ones, for "NexaC build" to watch.
+        std::vector<std::string> buildInputs = linkInputs;
         std::vector<std::string> packagePaths;
         {
             namespace fs = std::filesystem;
@@ -3378,6 +3527,8 @@ int main(int argc, char* argv[]) {
             for (const auto& pair : usage.gfx3dShaderFiles) {
                 const std::string v = nexaResolveShaderPath(inputPath, pair.first);
                 const std::string f = nexaResolveShaderPath(inputPath, pair.second);
+                buildInputs.push_back(v);
+                buildInputs.push_back(f);
                 if (!nexaPathExists(v) || !nexaPathExists(f)) continue;
                 if (nexaHasExt(v, ".spv") || nexaHasExt(f, ".spv")) {
                     // Half compiled already: translating needs both halves, so
@@ -3555,6 +3706,8 @@ int main(int argc, char* argv[]) {
                 throw;
             }
             if (!debugBuild) std::remove(cppPath.c_str());
+            buildInputs.push_back((targetSpec.dir / "target.json").string());
+            nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
             std::cout << "[Nexa] Build successful! " << exePath << " (for " << targetSpec.name << ")\n";
             return 0;
         }
@@ -3772,6 +3925,7 @@ int main(int argc, char* argv[]) {
                 std::cerr << "[Nexa] Compilation failed.\n";
                 return 1;
             }
+            nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
             std::cout << "[Nexa] Build successful!\n";
             std::filesystem::path wasmHtmlPath;
             if (wasmTool.kind == WasmKind::Emscripten) {
@@ -4120,6 +4274,7 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
+        nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
         std::cout << "[Nexa] Build successful!\n";
         if (debugBuild) {
             std::cout << "[Nexa] Debug binary: " << exePath << "\n";

@@ -25,6 +25,10 @@
 #              objects; every one is built, an "output" inside a list entry is
 #              not taken for the program's, mistakes in the list fail before
 #              anything is built, and the list survives nexapkg rewriting.
+#   rebuild    "NexaC build" skips a program or library nothing it is made from
+#              has changed for, and rebuilds the one whose source, included
+#              file or output changed -- and only that one. A failed build is
+#              tried again next time, not taken as done.
 #
 # The link line the setting chooses is Linux's, and is not exercised here:
 # this runs where it runs. What it pins down is that the value is read,
@@ -302,6 +306,58 @@ else
     echo "FAIL dll: the list was changed when nexapkg rewrote the manifest"
     sed 's/^/  /' "$WORK/proj/nexapkg.json"
     fails=$((fails + 1))
+fi
+
+# ---------------------------------------------------------------------------
+# rebuild: only what changed.
+# ---------------------------------------------------------------------------
+INC="$WORK/inc"
+mkdir -p "$INC/src"
+printf 'fn Word(): string {\n    return "one";\n}\n' > "$INC/src/word.nxa"
+printf '#include <std/io>\n#include "word.nxa"\nfn main() {\n    io.println(Word());\n}\n' > "$INC/src/main.nxa"
+printf '#include <std/io>\nfn Hi() {\n    io.println("lib");\n}\n' > "$INC/src/lib.nxa"
+printf '{\n  "name": "inc",\n  "entry": "src/main.nxa",\n  "output": "app",\n  "dll": "src/lib.nxa",\n  "dependencies": {}\n}\n' \
+    > "$INC/nexapkg.json"
+inc_build() { (cd "$INC" && "$NEXAC" build . > "$WORK/inc.log" 2>&1); }
+# rebuilt <label> <what> <yes|no>: whether the last build skipped <what>
+rebuilt() {
+    if grep -q "$2 is up to date" "$WORK/inc.log"; then got=no; else got=yes; fi
+    if [ "$got" = "$3" ]; then
+        echo "ok rebuild: $1"
+    else
+        echo "FAIL rebuild: $1 (rebuilt $2: $got)"
+        sed 's/^/  /' "$WORK/inc.log" | tail -6
+        fails=$((fails + 1))
+    fi
+}
+if ! inc_build; then
+    echo "FAIL rebuild: the project did not build"
+    sed 's/^/  /' "$WORK/inc.log" | tail -6
+    fails=$((fails + 1))
+else
+    inc_build
+    rebuilt "nothing changed: the program is skipped" "app" no
+    rebuilt "nothing changed: the library is skipped" "library lib" no
+    sleep 1
+    printf 'fn Word(): string {\n    return "two";\n}\n' > "$INC/src/word.nxa"
+    inc_build
+    rebuilt "an included file changed: the program is rebuilt" "app" yes
+    rebuilt "an included file changed: the library is not" "library lib" no
+    out=$("$INC/app" 2>/dev/null || "$INC/app.exe" 2>/dev/null)
+    if [ "$out" = "two" ]; then
+        echo "ok rebuild: the rebuilt program has the change"
+    else
+        echo "FAIL rebuild: the rebuilt program printed '$out', not 'two'"
+        fails=$((fails + 1))
+    fi
+    rm -f "$INC"/lib.dll "$INC"/lib.so "$INC"/lib.dylib
+    inc_build
+    rebuilt "a deleted library is rebuilt" "library lib" yes
+    sleep 1
+    printf 'fn Hi() {\n    oops\n}\n' > "$INC/src/lib.nxa"
+    inc_build
+    inc_build
+    rebuilt "a library that failed is tried again" "library lib" yes
 fi
 
 if [ $fails -eq 0 ]; then

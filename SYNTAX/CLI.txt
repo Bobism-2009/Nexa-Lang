@@ -21,6 +21,19 @@ USAGE
     --user        This NexaC only (no all-users prompt)
     --all-users   System install (Program Files /usr/local/bin); may UAC/sudo
 
+  NexaC build [dir]
+    Builds the project nexapkg.json describes: the program, each library in
+    "dll", and each platform in "targets". Only what changed is built again:
+    a step whose files are all as they were is skipped with "... is up to
+    date". A step is rebuilt when any of these changed: its .nxa, a file it
+    #includes (packages and C++ headers too), a --link input or shader it
+    reads, its output (deleted), its settings in nexapkg.json, the NexaC
+    binary, or a NEXA_* compiler variable (NEXA_CXXFLAGS and the like).
+    A build that failed is always tried again.
+    What each step was made from is kept in .nexa/build/ beside nexapkg.json;
+    delete that folder to build everything again. Files a C++ header itself
+    #includes, and an update of the C++ compiler, are not watched.
+
 OPTIONS
   -o <name>       Output executable or library name
   --source <f>    Emit C++ only, do not compile
