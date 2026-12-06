@@ -157,6 +157,7 @@ public:
         bool bits = false;          // bits / from_bits32 / from_bits64
         bool threadWorker = false;
         bool dll = false;
+        bool dllLoadExpr = false;   // dll.load(...) as a value, not a let's initializer
         bool exceptions = false;
         bool gfx = false;
         // std/ui: its runtime is appended after the program, and it reads the
@@ -2964,6 +2965,21 @@ static __nexa_mutex_t* __nexa_mutex_at(int id) {
             out += "#include <dlfcn.h>\n";
             out += "#endif\n";
             out += "static std::vector<void*> __nexa_dll_handles;\n";
+            if (usage.dllLoadExpr) {
+                // Handle = index into __nexa_dll_handles, as a let's dll.load makes it.
+                out += "#include <string>\n";
+                out += "static int __nexa_dll_load(const std::string& path) {\n";
+                out += "#ifdef _WIN32\n";
+                out += "    __nexa_dll_handles.push_back((void*)LoadLibraryA(path.c_str()));\n";
+                out += "#elif defined(NEXA_WASM) && !defined(__EMSCRIPTEN__)\n";
+                out += "    (void)path;\n";
+                out += "    __nexa_dll_handles.push_back(nullptr);\n";
+                out += "#else\n";
+                out += "    __nexa_dll_handles.push_back(dlopen(path.c_str(), RTLD_LAZY));\n";
+                out += "#endif\n";
+                out += "    return (int)__nexa_dll_handles.size() - 1;\n";
+                out += "}\n";
+            }
         }
         return dedupUnconditionalIncludes(out);
     }

@@ -2756,6 +2756,20 @@ ARGUMENT TYPES
   dll.call(h, "sym", args...) - Same, passing arguments (must match the fn's parameters)
   path: string, e.g. "./mylib.so" or "./mylib.dylib"
   Use with: let h = dll.load("./lib.so");  dll.call(h, "func_name", race);
+  dll.load is a value like any other, so a handle can live at the top of a file
+  and be loaded the first time it is needed; the path can be built at run time:
+      let Lib: int = 0;
+      let LibLoaded: bool = false;
+      fn Use() {
+          if (!LibLoaded) {
+              Lib = dll.load("./" + name);
+              LibLoaded = true;
+          }
+          dll.call(Lib, "func_name");
+      }
+  A handle is a number counting up from 0 in the order libraries are loaded, so
+  0 is the first library a program loads, not "nothing loaded": keep a bool, as
+  above, to know whether the load has happened.
   A #include copy of a global is not shared with a DLL — pass values in via dll.call.
   A library's fn __init__() runs when it is loaded. On Windows that call is a
   thread started from DllMain, so dll.load returns first and __init__ may itself

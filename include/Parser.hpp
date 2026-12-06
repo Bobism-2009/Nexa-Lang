@@ -4937,6 +4937,27 @@ private:
             tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier) {
             return applyIndexAndDotPostfix(parseFileExpr());
         }
+        // dll.load(path) as a value: h = dll.load(...), f(dll.load(...)). A let's
+        // initializer is read where the let is, so this is everything else.
+        if (peek().type == TokenType::Identifier && peek().value == "dll" && pos_ + 2 < tokens_.size() &&
+            tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier &&
+            tokens_[pos_ + 2].value == "load") {
+            const size_t line = peek().line;
+            if (!modules_.hasDll()) {
+                throw std::runtime_error("dll.load requires #include <std/dll> at line " + std::to_string(line));
+            }
+            pos_ += 3;
+            if (!match(TokenType::LParen)) {
+                throw std::runtime_error("Expected '(' after dll.load at line " + std::to_string(peek().line));
+            }
+            AstNode node{AstNode::Type::DllLoad, "", {}};
+            node.line = line;
+            node.children.push_back(parseTernary());
+            if (!match(TokenType::RParen)) {
+                throw std::runtime_error("Expected ')' after dll.load(path at line " + std::to_string(peek().line));
+            }
+            return node;
+        }
         if (peek().type == TokenType::Identifier && peek().value == "random" && pos_ + 2 < tokens_.size() &&
             tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier &&
             tokens_[pos_ + 2].value == "int") {

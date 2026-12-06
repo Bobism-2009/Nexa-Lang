@@ -566,7 +566,7 @@ public:
                     cppUsage.threadWorker = true;
                     if (n.children.size() > 1 && !n.children[1].children.empty()) cppUsage.threadLambda = true;
                     break;
-                case AstNode::Type::DllLoad:
+                case AstNode::Type::DllLoad: cppUsage.dll = true; cppUsage.dllLoadExpr = true; break;
                 case AstNode::Type::DllCall: cppUsage.dll = true; break;
                 case AstNode::Type::TryCatch:
                 case AstNode::Type::Throw: if (!ownErrors_) cppUsage.exceptions = true; break;
@@ -5465,6 +5465,7 @@ private:
             case AstNode::Type::OsKill: return "int";
             case AstNode::Type::OsInjectDll:
             case AstNode::Type::OsInject: return "int";
+            case AstNode::Type::DllLoad: return "int";
             case AstNode::Type::OsAllocConsole: return "int";
             case AstNode::Type::OsCpuCount: return "int";
             case AstNode::Type::OsChdir: return "int";
@@ -14082,6 +14083,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 return "__nexa_os_wait(" + emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool) + ")";
             case AstNode::Type::OsKill:
                 return "__nexa_os_kill(" + emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool) + ")";
+            case AstNode::Type::DllLoad:
+                return "__nexa_dll_load(" + emitOsStringArg(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool) + ")";
             case AstNode::Type::OsInjectDll: {
                 std::string pid = emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
                 std::string path = emitOsStringArg(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
