@@ -21,6 +21,7 @@
 #include "os_maximize.inc"
 #include "os_keys.inc"
 #include "UdpRuntime.hpp"
+#include "UpnpRuntime.hpp"
 
 namespace nexa {
 
@@ -76,6 +77,7 @@ public:
         bool osInfo = false;
         bool osExit = false;
         bool osHostname = false;
+        bool osLocalIp = false;
         bool osUsername = false;
         bool osHome = false;
         bool osSetenv = false;
@@ -143,6 +145,7 @@ public:
         // udp.sender/udp.sender_port and the per-handle table behind them. A
         // program that never asks who sent a packet carries no answer for it.
         bool udpSender = false;
+        bool upnp = false;          // upnp.forward / remove / external_ip
         bool str = false;
         bool time = false;
         bool timeSleep = false;
@@ -551,7 +554,8 @@ public:
         // Winsock 2 ahead of anything that includes <windows.h>, which otherwise brings
         // Winsock 1 with it, and the two disagree (a compiler warning in every program
         // with sockets and a file or os call). <winsock2.h> includes <windows.h> itself.
-        if ((hasTcp() && usage.tcp) || (hasUdp() && usage.udp) || (hasHttp() && usage.http && usage.httpServer)) {
+        if ((hasTcp() && usage.tcp) || (hasUdp() && usage.udp) || (hasHttp() && usage.http && usage.httpServer) ||
+            (hasTcp() && usage.upnp) || (hasOs() && usage.osLocalIp)) {
             out += "#if defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)\n#include <winsock2.h>\n#endif\n";
         }
         if (usage.exceptions) {
@@ -713,7 +717,7 @@ public:
         if (hasOs() && (usage.osGetenv || usage.osExec || usage.osPlatform || usage.osExeDir || usage.osMessageBox || usage.osGrepKeys ||
                         usage.osHostname || usage.osUsername || usage.osHome || usage.osSetenv || usage.osSpawn ||
                         usage.osTempDir || usage.osArch || usage.osWhich || usage.osCwd || usage.osInfo ||
-                        usage.osLoad || usage.osPlay || usage.osInjectDll || usage.osInject)) {
+                        usage.osLoad || usage.osPlay || usage.osInjectDll || usage.osInject || usage.osLocalIp)) {
             out += "#include <string>\n";
         }
         if (hasOs() && usage.osSpawn) {
@@ -993,6 +997,74 @@ public:
             out += "  return std::string();\n";
             out += "#endif\n";
             out += "}\n";
+        }
+        if (hasOs() && usage.osLocalIp) {
+            // os.local_ip: the address this machine has on its network, found by
+            // asking the OS which of its addresses it would send from to reach
+            // the internet. A UDP connect only picks the route; no packet goes
+            // out. "" when there is no network to be on.
+            out += R"NEXA_LOCALIP(
+#if defined(NEXA_WASM)
+static std::string __nexa_os_local_ip() { return std::string(); }
+#else
+#include <cstring>
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#endif
+static std::string __nexa_os_local_ip() {
+#ifdef _WIN32
+  static int started = 0;
+  if (!started) {
+    WSADATA w;
+    if (WSAStartup(MAKEWORD(2, 2), &w) != 0) return std::string();
+    started = 1;
+  }
+  SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
+  if (s == INVALID_SOCKET) return std::string();
+#else
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
+  if (s < 0) return std::string();
+#endif
+  struct sockaddr_in to;
+  memset(&to, 0, sizeof(to));
+  to.sin_family = AF_INET;
+  to.sin_port = htons(53);
+  to.sin_addr.s_addr = htonl(0x08080808u);
+  char text[16];
+  text[0] = 0;
+  if (connect(s, (struct sockaddr*)&to, (int)sizeof(to)) == 0) {
+    struct sockaddr_in me;
+    memset(&me, 0, sizeof(me));
+#ifdef _WIN32
+    int len = (int)sizeof(me);
+#else
+    socklen_t len = (socklen_t)sizeof(me);
+#endif
+    if (getsockname(s, (struct sockaddr*)&me, &len) == 0 && me.sin_addr.s_addr != 0) {
+      const unsigned char* b = (const unsigned char*)&me.sin_addr;
+      int n = 0;
+      for (int i = 0; i < 4; i++) {
+        if (i) text[n++] = '.';
+        unsigned v = b[i];
+        if (v >= 100) text[n++] = (char)('0' + v / 100);
+        if (v >= 10) text[n++] = (char)('0' + v / 10 % 10);
+        text[n++] = (char)('0' + v % 10);
+      }
+      text[n] = 0;
+    }
+  }
+#ifdef _WIN32
+  closesocket(s);
+#else
+  close(s);
+#endif
+  return std::string(text);
+}
+#endif
+)NEXA_LOCALIP";
         }
         if (hasOs() && usage.osUsername) {
             out += "static std::string __nexa_os_username() {\n";
@@ -2381,7 +2453,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
         // tcp.* and udp.* are the same sockets under two protocols, so the
         // typedefs and the Winsock wake-up are emitted once ahead of both --
         // and only when at least one of them is actually called.
-        if ((hasTcp() && usage.tcp) || (hasUdp() && usage.udp)) {
+        if ((hasTcp() && usage.tcp) || (hasUdp() && usage.udp) || (hasTcp() && usage.upnp)) {
             out += socketPlatformCpp();
         }
         if (hasTcp() && usage.tcp) {
@@ -2389,6 +2461,9 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
         }
         if (hasUdp() && usage.udp) {
             out += udpRuntimeCpp(usage.udpSender, usage.thread);
+        }
+        if (hasTcp() && usage.upnp) {
+            out += upnpRuntimeCpp();
         }
         // std/gfx and std/gfx3d both play sound, and there is one mixer between
         // them -- emitted once ahead of both, the same way socketPlatformCpp is

@@ -273,6 +273,7 @@ need no include at all. NexaC --help core.)HELP" },
   env       os.getenv(name)  os.setenv(name, v)  os.unsetenv(name)
             os.environ() / os.env()    []string of KEY=value
   identity  os.hostname()  os.username() / os.user()  os.home()  os.lang()
+            os.local_ip()              this machine's LAN address, "" offline
             os.platform()  os.arch()  os.endian()  os.isatty()
             os.executable()  os.exe_dir()  os.getprocessid() / os.getpid()
   machine   os.cpu_count()  os.total_mem()  os.avail_mem()  os.page_size()
@@ -474,7 +475,7 @@ compile time.
   })HELP" },
 
 { "std/network", "network net http tcp udp socket server client web", Group::Module,
-  "the whole wire: http.* client and server, raw tcp.*, udp.*",
+  "the whole wire: http.* client and server, raw tcp.*, udp.*, upnp.*",
   R"HELP(std/network - HTTP, TCP and UDP
   #include <std/network>
   Full reference: SYNTAX/Modules.txt (std/network)
@@ -511,6 +512,10 @@ datagram links no HTTP transport at all.
                 udp.close(h)
                     One datagram in, one datagram out -- no stream to reframe.
                     Delivery is not promised. Not available on wasm at all.
+  upnp          upnp.forward(port[, "UDP"])  upnp.remove(port[, "UDP"])
+                upnp.external_ip()
+                    Asks the home router to open a port to this machine; 1/0.
+                    About 2.5s, then 0, when no router speaks UPnP.
 
 Transport is the OS's own: WinHTTP and Winsock on Windows, CFNetwork on macOS,
 POSIX sockets plus a dlopen'd libssl on Linux. Nothing is bundled.

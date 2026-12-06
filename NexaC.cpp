@@ -3875,7 +3875,8 @@ int main(int argc, char* argv[]) {
         // CFNetwork. The runtime for a protocol nobody calls is not emitted
         // either, so there was never anything for those libraries to satisfy.
         const bool linkHttp = modules.hasHttp() && usage.http;
-        const bool linkSockets = (modules.hasTcp() && usage.tcp) || (modules.hasUdp() && usage.udp);
+        const bool linkSockets = (modules.hasTcp() && usage.tcp) || (modules.hasUdp() && usage.udp) ||
+                                 (modules.hasTcp() && usage.upnp) || (modules.hasOs() && usage.osLocalIp);
         const bool linkGfx = modules.hasGfx() && usage.gfx;
         const bool linkGfx3d = modules.hasGfx3d() && usage.gfx3d;
 

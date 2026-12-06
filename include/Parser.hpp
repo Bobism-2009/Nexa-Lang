@@ -32,11 +32,11 @@ struct AstNode {
                       OsInjectDll, OsInject, OsAllocConsole,
                       OsTempDir, OsArch, OsCpuCount, OsWhich, OsUnsetenv, OsExecutable, OsCwd, OsChdir,
                       OsInfo,
-                      OsExit, OsHostname, OsUsername, OsHome, OsSetenv,
+                      OsExit, OsHostname, OsLocalIp, OsUsername, OsHome, OsSetenv,
                       DllLoad, DllCall,
                       FileRead, FileWrite, FileAppend, FileExists, FileMkdir, FileCall,
                       RandomInt, RandomSeed, RandomCall,
-                      MathCall, PhysicsCall, CryptoCall, HttpCall, TcpCall, UdpCall, GfxCall, Gfx3dCall, UiCall, JsonCall, TermCall,
+                      MathCall, PhysicsCall, CryptoCall, HttpCall, TcpCall, UdpCall, UpnpCall, GfxCall, Gfx3dCall, UiCall, JsonCall, TermCall,
                       ResultMake,
                       StrMethod,
                       TimeSleep, TimeSeconds, TimeMilliseconds, TimeNowMs, TimeCall,
@@ -692,7 +692,7 @@ private:
             return m == "shell" || m == "newline" || m == "path_sep" || m == "lang"
                 || m == "config_dir" || m == "cache_dir" || m == "desktop" || m == "endian";
         }
-        if (e.type == AstNode::Type::OsGetenv || e.type == AstNode::Type::OsExec || e.type == AstNode::Type::OsPlatform || e.type == AstNode::Type::OsExeDir || e.type == AstNode::Type::OsExecutable || e.type == AstNode::Type::OsTempDir || e.type == AstNode::Type::OsArch || e.type == AstNode::Type::OsWhich || e.type == AstNode::Type::OsCwd || e.type == AstNode::Type::OsHostname || e.type == AstNode::Type::OsUsername || e.type == AstNode::Type::OsHome || e.type == AstNode::Type::OsGrepKeys || e.type == AstNode::Type::OsClipGet || e.type == AstNode::Type::OsLoad || e.type == AstNode::Type::ExprStringLiteral || e.type == AstNode::Type::FileRead || e.type == AstNode::Type::IoReadln || e.type == AstNode::Type::IoGetline || e.type == AstNode::Type::ExprTrim || e.type == AstNode::Type::CryptoCall) return true;
+        if (e.type == AstNode::Type::OsGetenv || e.type == AstNode::Type::OsExec || e.type == AstNode::Type::OsPlatform || e.type == AstNode::Type::OsExeDir || e.type == AstNode::Type::OsExecutable || e.type == AstNode::Type::OsTempDir || e.type == AstNode::Type::OsArch || e.type == AstNode::Type::OsWhich || e.type == AstNode::Type::OsCwd || e.type == AstNode::Type::OsHostname || e.type == AstNode::Type::OsLocalIp || e.type == AstNode::Type::OsUsername || e.type == AstNode::Type::OsHome || e.type == AstNode::Type::OsGrepKeys || e.type == AstNode::Type::OsClipGet || e.type == AstNode::Type::OsLoad || e.type == AstNode::Type::ExprStringLiteral || e.type == AstNode::Type::FileRead || e.type == AstNode::Type::IoReadln || e.type == AstNode::Type::IoGetline || e.type == AstNode::Type::ExprTrim || e.type == AstNode::Type::CryptoCall) return true;
         if (e.type == AstNode::Type::JsonCall && e.value == "stringify") return true;
         if (e.type == AstNode::Type::ExprCast && e.value == "string") return true;
         // tcp.recv hands back the bytes it read; every other tcp.* call is an
@@ -700,6 +700,7 @@ private:
         if (e.type == AstNode::Type::TcpCall) return e.value == "recv";
         // udp.recv is the same, and udp.sender is the address it came from.
         if (e.type == AstNode::Type::UdpCall) return e.value == "recv" || e.value == "sender";
+        if (e.type == AstNode::Type::UpnpCall) return e.value == "external_ip";
         if (e.type == AstNode::Type::FileCall) {
             const std::string& m = e.value;
             return m == "cwd" || m == "abspath" || m == "join" || m == "dirname" || m == "basename" || m == "extension" || m == "stem";
@@ -1855,7 +1856,7 @@ private:
     // Names a file must not take: they are already how a std module is called.
     static bool isStdCallPrefix(const std::string& s) {
         static const std::set<std::string> p = {
-            "io", "os", "file", "dll", "random", "math", "crypto", "http", "tcp", "udp",
+            "io", "os", "file", "dll", "random", "math", "crypto", "http", "tcp", "udp", "upnp",
             "json", "time", "thread", "gfx", "gfx3d", "physics", "ui", "term",
         };
         return p.count(s) != 0;
@@ -4917,6 +4918,7 @@ private:
             if (method == "platform") return applyIndexAndDotPostfix(parseOsPlatform());
             if (method == "exe_dir") return applyIndexAndDotPostfix(parseOsExeDir());
             if (method == "hostname") return applyIndexAndDotPostfix(parseOsHostname());
+            if (method == "local_ip") return applyIndexAndDotPostfix(parseOsLocalIp());
             if (method == "username" || method == "user") return applyIndexAndDotPostfix(parseOsUsername());
             if (method == "home") return applyIndexAndDotPostfix(parseOsHome());
             if (method == "getprocessid" || method == "getpid" || method == "GetProcessID") return applyIndexAndDotPostfix(parseOsGetProcessId());
@@ -5000,6 +5002,10 @@ private:
         if (peek().type == TokenType::Identifier && peek().value == "tcp" && pos_ + 2 < tokens_.size() &&
             tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier) {
             return applyIndexAndDotPostfix(parseTcpCall());
+        }
+        if (peek().type == TokenType::Identifier && peek().value == "upnp" && pos_ + 2 < tokens_.size() &&
+            tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier) {
+            return applyIndexAndDotPostfix(parseUpnpCall());
         }
         if (peek().type == TokenType::Identifier && peek().value == "udp" && pos_ + 2 < tokens_.size() &&
             tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier) {
@@ -5830,6 +5836,17 @@ private:
             throw std::runtime_error("Expected '()' after exe_dir at line " + std::to_string(peek().line));
         }
         return {AstNode::Type::OsExeDir, "", {}};
+    }
+
+    AstNode parseOsLocalIp() {
+        if (!modules_.hasOs()) {
+            throw std::runtime_error("os.local_ip requires #include <std/os> at line " + std::to_string(peek().line));
+        }
+        pos_ += 3;  // os . local_ip
+        if (!match(TokenType::LParen) || !match(TokenType::RParen)) {
+            throw std::runtime_error("Expected '()' after os.local_ip at line " + std::to_string(peek().line));
+        }
+        return {AstNode::Type::OsLocalIp, "", {}};
     }
 
     AstNode parseOsHostname() {
@@ -6796,6 +6813,45 @@ private:
         if (!match(TokenType::RParen)) {
             throw std::runtime_error("Expected ')' after tcp." + method + "(" + shape + tail +
                 ") at line " + std::to_string(peek().line));
+        }
+        return node;
+    }
+
+    // upnp.forward(port[, protocol]), upnp.remove(port[, protocol]), upnp.external_ip()
+    AstNode parseUpnpCall() {
+        size_t line = peek().line;
+        if (!modules_.hasTcp()) {
+            throw std::runtime_error("upnp.* requires #include <std/network> at line " + std::to_string(line));
+        }
+        pos_ += 2;  // upnp .
+        const Token& methodTok = peek();
+        std::string method = methodTok.value;
+        advance();
+        size_t fixed = 0;
+        bool optTail = false;
+        std::string shape;
+        if (method == "forward" || method == "remove") { fixed = 1; optTail = true; shape = "port[, protocol]"; }
+        else if (method == "external_ip") { fixed = 0; }
+        else {
+            throw std::runtime_error(nexaSuggestFromUse("Unknown upnp function 'upnp." + method +
+                "' at line " + std::to_string(methodTok.line) +
+                " (use forward, remove, external_ip)", method, "upnp."));
+        }
+        if (!match(TokenType::LParen)) {
+            throw std::runtime_error("Expected '(' after upnp." + method + " at line " + std::to_string(peek().line));
+        }
+        AstNode node{AstNode::Type::UpnpCall, method, {}};
+        node.line = line;
+        for (size_t i = 0; i < fixed; i++) {
+            node.children.push_back(parseValueExpr());
+        }
+        if (optTail && peek().type == TokenType::Comma) {
+            advance();
+            node.children.push_back(parseValueExpr());
+        }
+        if (!match(TokenType::RParen)) {
+            throw std::runtime_error("Expected ')' after upnp." + method + "(" + shape + ") at line " +
+                std::to_string(peek().line));
         }
         return node;
     }

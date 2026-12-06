@@ -58,6 +58,12 @@
 #
 #   grepkeys   The same for a program that reads a key with os.grepkeys.
 #
+#   local_ip   Windows and Linux: a program that prints os.local_ip() is built
+#              under 8KB.
+#
+#   upnp       Windows and Linux: a tcp server that calls upnp.forward is built
+#              under 16KB on Windows and 24KB on Linux.
+#
 #   sh Tests/binary_size_cases.sh           (from the repo root)
 #
 # Usage: Tests/binary_size_cases.sh [path-to-NexaC]
@@ -511,6 +517,18 @@ if [ "$WINDOWS" = 1 ]; then size_guard grepkeys 8192 "$WORK/grepkeys.nxa"
 elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard grepkeys 16384 "$WORK/grepkeys.nxa"
 fi
 
+# os.local_ip: one UDP socket connected (nothing is sent) and its own address
+# read back, formatted by hand: 6.0KB on Windows, 5.5KB on x86-64 Linux.
+printf '#include <std/os>\n#include <std/io>\nfn main() {\n    io.println(os.local_ip());\n}\n' > "$WORK/local_ip.nxa"
+if [ "$WINDOWS" = 1 ] || [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard local_ip 8192 "$WORK/local_ip.nxa"; fi
+# upnp: SSDP discovery, the device description and SOAP over fixed buffers,
+# no XML or HTTP library: a tcp server plus upnp.forward was 11.8KB on Windows
+# (std::string had made it 24KB). Built, not run -- run, it would ask the
+# router on this network for a port.
+printf '#include <std/network>\nfn main() {\n    let s = tcp.listen(7777);\n    upnp.forward(7777);\n    tcp.close(s);\n}\n' > "$WORK/upnp.nxa"
+if [ "$WINDOWS" = 1 ]; then size_guard upnp 16384 "$WORK/upnp.nxa"
+elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard upnp 24576 "$WORK/upnp.nxa"
+fi
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

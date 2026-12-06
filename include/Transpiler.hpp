@@ -402,6 +402,7 @@ public:
                 case AstNode::Type::OsInfo: cppUsage.osInfo = true; break;
                 case AstNode::Type::OsExit: cppUsage.osExit = true; break;
                 case AstNode::Type::OsHostname: cppUsage.osHostname = true; break;
+                case AstNode::Type::OsLocalIp: cppUsage.osLocalIp = true; break;
                 case AstNode::Type::OsUsername: cppUsage.osUsername = true; break;
                 case AstNode::Type::OsHome: cppUsage.osHome = true; break;
                 case AstNode::Type::OsSetenv: cppUsage.osSetenv = true; break;
@@ -512,6 +513,7 @@ public:
                     else if (n.value == "listen" || n.value == "accept") cppUsage.tcpListen = true;
                     if (n.value == "timeout" || (n.value == "connect" && n.children.size() > 2)) cppUsage.tcpTimeout = true;
                     break;
+                case AstNode::Type::UpnpCall: cppUsage.upnp = true; break;
                 case AstNode::Type::UdpCall:
                     cppUsage.udp = true;
                     if (n.value == "sender" || n.value == "sender_port") cppUsage.udpSender = true;
@@ -5392,6 +5394,8 @@ private:
                 // A handle, a byte count or a 1/0 -- all int; only the bytes
                 // tcp.recv read are a string.
                 return e.value == "recv" ? "string" : "int";
+            case AstNode::Type::UpnpCall:
+                return e.value == "external_ip" ? "string" : "int";
             case AstNode::Type::UdpCall:
                 // The same, plus udp.sender: an address is text, the port
                 // beside it is not.
@@ -5474,6 +5478,7 @@ private:
             case AstNode::Type::OsSave: return "int";
             case AstNode::Type::OsGetBrightness: return "int";
             case AstNode::Type::OsHostname:
+            case AstNode::Type::OsLocalIp:
             case AstNode::Type::OsUsername:
             case AstNode::Type::OsHome:
             case AstNode::Type::OsPlatform:
@@ -8784,6 +8789,16 @@ private:
         return rows;
     }
 
+    // std/network, the router: upnp.*
+    static const BuiltinArgRow* upnpArgRows() {
+        static const BuiltinArgRow rows[] = {
+            {"forward", "upnp.forward(port[, protocol])", "nt"},
+            {"remove",  "upnp.remove(port[, protocol])",  "nt"},
+            {"", nullptr, nullptr},
+        };
+        return rows;
+    }
+
     // std/network, the udp half.
     static const BuiltinArgRow* udpArgRows() {
         static const BuiltinArgRow rows[] = {
@@ -9077,6 +9092,11 @@ private:
                 break;
             case AstNode::Type::TcpCall:
                 semCheckBuiltinArgRow(e, findBuiltinArgRow(tcpArgRows(), e.value, e.children.size()));
+                break;
+            case AstNode::Type::UpnpCall:
+                if (e.value != "external_ip") {
+                    semCheckBuiltinArgRow(e, findBuiltinArgRow(upnpArgRows(), e.value, e.children.size()));
+                }
                 break;
             case AstNode::Type::UdpCall:
                 semCheckBuiltinArgRow(e, findBuiltinArgRow(udpArgRows(), e.value, e.children.size()));
@@ -10559,7 +10579,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             return m == "shell" || m == "newline" || m == "path_sep" || m == "lang"
                 || m == "config_dir" || m == "cache_dir" || m == "desktop" || m == "endian";
         }
-        if (e.type == AstNode::Type::OsGetenv || e.type == AstNode::Type::OsExec || e.type == AstNode::Type::OsPlatform || e.type == AstNode::Type::OsExeDir || e.type == AstNode::Type::OsExecutable || e.type == AstNode::Type::OsTempDir || e.type == AstNode::Type::OsArch || e.type == AstNode::Type::OsWhich || e.type == AstNode::Type::OsCwd || e.type == AstNode::Type::OsHostname || e.type == AstNode::Type::OsUsername || e.type == AstNode::Type::OsHome || e.type == AstNode::Type::OsGrepKeys || e.type == AstNode::Type::OsClipGet || e.type == AstNode::Type::OsLoad || e.type == AstNode::Type::ExprStringLiteral || e.type == AstNode::Type::IoGetline || e.type == AstNode::Type::IoReadln || e.type == AstNode::Type::FileRead || e.type == AstNode::Type::ExprTrim || e.type == AstNode::Type::CryptoCall) return true;
+        if (e.type == AstNode::Type::OsGetenv || e.type == AstNode::Type::OsExec || e.type == AstNode::Type::OsPlatform || e.type == AstNode::Type::OsExeDir || e.type == AstNode::Type::OsExecutable || e.type == AstNode::Type::OsTempDir || e.type == AstNode::Type::OsArch || e.type == AstNode::Type::OsWhich || e.type == AstNode::Type::OsCwd || e.type == AstNode::Type::OsHostname || e.type == AstNode::Type::OsLocalIp || e.type == AstNode::Type::OsUsername || e.type == AstNode::Type::OsHome || e.type == AstNode::Type::OsGrepKeys || e.type == AstNode::Type::OsClipGet || e.type == AstNode::Type::OsLoad || e.type == AstNode::Type::ExprStringLiteral || e.type == AstNode::Type::IoGetline || e.type == AstNode::Type::IoReadln || e.type == AstNode::Type::FileRead || e.type == AstNode::Type::ExprTrim || e.type == AstNode::Type::CryptoCall) return true;
         // http.reply/raw/close hand back a 1/0 int, so they concatenate as a
         // number; every other http.* call yields a Result.
         if (e.type == AstNode::Type::HttpCall) return !httpVerbReturnsInt(e.value);
@@ -10658,7 +10678,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             return m == "shell" || m == "newline" || m == "path_sep" || m == "lang"
                 || m == "config_dir" || m == "cache_dir" || m == "desktop" || m == "endian";
         }
-        if (e.type == AstNode::Type::OsGetenv || e.type == AstNode::Type::OsExec || e.type == AstNode::Type::OsPlatform || e.type == AstNode::Type::OsExeDir || e.type == AstNode::Type::OsExecutable || e.type == AstNode::Type::OsTempDir || e.type == AstNode::Type::OsArch || e.type == AstNode::Type::OsWhich || e.type == AstNode::Type::OsCwd || e.type == AstNode::Type::OsHostname || e.type == AstNode::Type::OsUsername || e.type == AstNode::Type::OsHome || e.type == AstNode::Type::OsGrepKeys || e.type == AstNode::Type::OsClipGet || e.type == AstNode::Type::OsLoad || e.type == AstNode::Type::ExprStringLiteral || e.type == AstNode::Type::FileRead || e.type == AstNode::Type::IoReadln || e.type == AstNode::Type::IoGetline || e.type == AstNode::Type::ExprTrim || e.type == AstNode::Type::CryptoCall) return true;
+        if (e.type == AstNode::Type::OsGetenv || e.type == AstNode::Type::OsExec || e.type == AstNode::Type::OsPlatform || e.type == AstNode::Type::OsExeDir || e.type == AstNode::Type::OsExecutable || e.type == AstNode::Type::OsTempDir || e.type == AstNode::Type::OsArch || e.type == AstNode::Type::OsWhich || e.type == AstNode::Type::OsCwd || e.type == AstNode::Type::OsHostname || e.type == AstNode::Type::OsLocalIp || e.type == AstNode::Type::OsUsername || e.type == AstNode::Type::OsHome || e.type == AstNode::Type::OsGrepKeys || e.type == AstNode::Type::OsClipGet || e.type == AstNode::Type::OsLoad || e.type == AstNode::Type::ExprStringLiteral || e.type == AstNode::Type::FileRead || e.type == AstNode::Type::IoReadln || e.type == AstNode::Type::IoGetline || e.type == AstNode::Type::ExprTrim || e.type == AstNode::Type::CryptoCall) return true;
         // http.reply/raw/close hand back a 1/0 int, so they concatenate as a
         // number; every other http.* call yields a Result.
         if (e.type == AstNode::Type::HttpCall) return !httpVerbReturnsInt(e.value);
@@ -11585,7 +11605,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 // http.reply(...) and http.close(...) are written for what they
                 // do, not for the 1/0 they hand back.
                 out << indent << "(void)(" << emitExpr(child, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool) << ");\n";
-            } else if (child.type == AstNode::Type::TcpCall || child.type == AstNode::Type::UdpCall) {
+            } else if (child.type == AstNode::Type::TcpCall || child.type == AstNode::Type::UdpCall ||
+                       child.type == AstNode::Type::UpnpCall || child.type == AstNode::Type::OsLocalIp) {
                 // Same as http: tcp.send(...) and udp.close(...) are written for
                 // what they do, not for the count or the 1/0 they hand back.
                 out << indent << "(void)(" << emitExpr(child, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool) << ");\n";
@@ -13771,6 +13792,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 return (c.value == "recv" || c.value == "sender")
                     ? "!(" + call + ").empty()" : call;
             }
+            case AstNode::Type::UpnpCall: {
+                std::string call = emitExpr(c, varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+                return c.value == "external_ip" ? "!(" + call + ").empty()" : call;
+            }
             // gfx.* and gfx3d.* answer 1/0, a handle or a count, and any of
             // those is true when it is not zero. The few that answer text are
             // true when there is text, which is the rule tcp.recv already
@@ -14137,6 +14162,17 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 return "__nexa_exe_dir()";
             case AstNode::Type::OsHostname:
                 return "__nexa_os_hostname()";
+            case AstNode::Type::OsLocalIp:
+                return "__nexa_os_local_ip()";
+            case AstNode::Type::UpnpCall: {
+                if (e.value == "external_ip") return "__nexa_upnp_external_ip()";
+                const std::string port = emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+                const std::string proto = e.children.size() > 1
+                    ? emitOsStringArg(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool)
+                    : std::string("std::string(\"TCP\")");
+                return std::string(e.value == "forward" ? "__nexa_upnp_forward(" : "__nexa_upnp_remove(") +
+                       port + ", " + proto + ")";
+            }
             case AstNode::Type::OsUsername:
                 return "__nexa_os_username()";
             case AstNode::Type::OsHome:

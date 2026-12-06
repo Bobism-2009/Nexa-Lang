@@ -127,6 +127,10 @@ ARGUMENT TYPES
                       name is any string: "HOME", a variable, "APP_" + key
   os.setenv(name, value) - Set environment variable for this process
   os.hostname()     - Machine hostname, returns string
+  os.local_ip()     - This machine's address on its network ("192.168.1.20"),
+                      the one others on the same LAN connect to; "" with no
+                      network. Nothing is sent: it asks the OS which interface
+                      a packet to the internet would leave by.
   os.username() / os.user() - Current username, returns string
   os.home()         - User home directory, returns string
   os.exit(code)     - Exit process with status code (statement)
@@ -525,6 +529,41 @@ ARGUMENT TYPES
   opens one, so NexaC refuses a --wasm build that calls udp.* rather than
   handing back a program whose every send quietly fails. (http.* still works
   there, through the browser's own fetch.)
+
+  UPNP: OPENING A PORT ON THE ROUTER
+  A server behind a home router can be reached from its own network, but not
+  from the internet until the router forwards a port to it. Most home routers
+  let a program ask for that itself (UPnP IGD); upnp.* asks.
+  upnp.forward(port)              - Ask the router to forward this TCP port, from
+                                    outside, to the same port on this machine;
+                                    returns 1 if it agreed, 0 if not
+  upnp.forward(port, "UDP")       - The same for a UDP port ("TCP" is the default)
+  upnp.remove(port[, protocol])   - Take the forward away again; returns 1/0
+  upnp.external_ip()              - The router's address on the internet -- the
+                                    one to hand to players elsewhere; "" if no
+                                    router answered
+  Use: let l = tcp.listen(7777);
+       if (upnp.forward(7777) == 1) {
+           io.println("Players can join at " + upnp.external_ip() + ":7777");
+       } else {
+           io.println("Forward TCP 7777 to " + os.local_ip() + " on your router");
+       }
+       ...
+       upnp.remove(7777);
+
+  The forward lasts 24 hours, or until upnp.remove; a router that only keeps
+  permanent forwards gets one of those instead. The first call looks for the
+  router (about 10ms when one answers) and later calls reuse what it found.
+  With no UPnP router -- it is switched off, or the network has none -- each
+  call gives up after about 2.5s and returns 0 (or ""), and calls in the next
+  30s return at once. A 0 is not an error to stop on: the program can still
+  serve its own network, and the player can forward the port by hand.
+  Behind two routers (a carrier that shares one address between customers)
+  the forward can succeed and the port still be closed from outside: the
+  router answered, the one in front of it was never asked.
+  Fixed buffers, no XML or HTTP library: a tcp server with upnp.forward is
+  about 12KB on Windows and 14KB on Linux. Not available on wasm: every call
+  returns 0 (or "").
 
 #include <std/json>
   Nested JSON objects and arrays (not a flat string map).
