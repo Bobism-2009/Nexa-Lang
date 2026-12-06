@@ -19,6 +19,7 @@
 #include "SocketPlatform.hpp"
 #include "TcpRuntime.hpp"
 #include "os_maximize.inc"
+#include "os_keys.inc"
 #include "UdpRuntime.hpp"
 
 namespace nexa {
@@ -612,6 +613,9 @@ public:
         if (hasIo() && (usage.ioPrint || usage.ioReadln || usage.ioFlush)) {
             out += "#include <cstdio>\n";
         }
+        // Before io.readln, which leaves the key mode os.grepkeys puts a terminal in.
+        const bool osKeys = hasOs() && (usage.osGrepKeys || usage.osKeyPressed);
+        if (osKeys) out += osKeysPosixCpp();
         if (hasIo() && usage.ioReadln) {
             out += "#include <cstring>\n";
             out += "#include <string>\n";
@@ -621,6 +625,7 @@ public:
             // back whatever the buffer last held.)
             out += "static bool __nexa_io_at_eof = false;\n";
             out += "static std::string __nexa_io_readln() {\n";
+            if (osKeys) out += "#if !defined(_WIN32) && !defined(NEXA_WASM)\n  __nexa_os_keys_off();\n#endif\n";
             out += "  fflush(stdout);\n";
             out += "  std::string s;\n";
             out += "  bool any = false;\n";
@@ -2187,8 +2192,10 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             out += "  if (c == 9) return \"Tab\"; if (c == 8) return \"Backspace\";\n";
             out += "  if (c >= 32 && c < 127) return std::string(1, (char)c);\n";
             out += "  return std::string(\"#\") + std::to_string(c);\n";
-            out += "#else\n";
+            out += "#elif defined(NEXA_WASM)\n";
             out += "  return \"\";\n";
+            out += "#else\n";
+            out += "  return __nexa_os_key_read();\n";
             out += "#endif\n";
             out += "}\n";
         }
@@ -2196,8 +2203,10 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             out += "static int __nexa_os_keypressed() {\n";
             out += "#ifdef _WIN32\n";
             out += "  return _kbhit() ? 1 : 0;\n";
-            out += "#else\n";
+            out += "#elif defined(NEXA_WASM)\n";
             out += "  return 0;\n";
+            out += "#else\n";
+            out += "  return __nexa_os_key_waiting();\n";
             out += "#endif\n";
             out += "}\n";
         }

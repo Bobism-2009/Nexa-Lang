@@ -197,8 +197,16 @@ ARGUMENT TYPES
                       only be reached by the escape, which it ignores. No display
                       and no terminal: nothing happens, at once. About 5KB of code.
   os.messagebox(text, title) - Show message box (Windows)
-  os.grepkeys() / os.getkey() - Wait for key press, return key as string (Windows)
-  os.keypressed() - Non-blocking: returns 1 if key waiting, 0 otherwise (Windows)
+  os.grepkeys() / os.getkey() - Wait for one key press, unechoed and without Enter, and
+                      return it by name: "Up" "Down" "Left" "Right" "Home" "End"
+                      "PageUp" "PageDown" "Enter" "Escape" "Tab" "Backspace", a
+                      printable key as itself, the rest as "#<code>" ("#83" Delete,
+                      "#59".."#68" F1..F10). The same names on Windows, Linux and
+                      macOS. On Linux and macOS the first call takes the terminal
+                      out of line mode and leaves it so (keys typed between calls are
+                      not echoed, as in a Windows console); io.readln and os.system
+                      give it back first, and so do exit and Ctrl-C.
+  os.keypressed() - Non-blocking: returns 1 if key waiting, 0 otherwise
   os.type(text)       - Simulate keyboard typing into the focused window
                         \\n = Enter, \\t = Tab. Windows: SendInput. Linux: xdotool/wtype.
                         macOS: osascript (Accessibility permission required).

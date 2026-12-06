@@ -11656,6 +11656,11 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 out << indent << "}\n";
             } else if (child.type == AstNode::Type::OsSystem) {
                 out << indent << "fflush(stdout);\n";
+                if (cppUsage_.osGrepKeys || cppUsage_.osKeyPressed) {
+                    // The child gets the terminal as it was, not os.grepkeys' key mode.
+                    out << "#if !defined(_WIN32) && !defined(NEXA_WASM)\n"
+                        << indent << "__nexa_os_keys_off();\n#endif\n";
+                }
                 if (!child.children.empty()) {
                     const AstNode& arg = child.children[0];
                     bool exprIsStr = exprIsString(arg, varIsString);

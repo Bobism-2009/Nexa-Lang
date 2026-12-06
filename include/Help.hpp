@@ -288,9 +288,9 @@ need no include at all. NexaC --help core.)HELP" },
   screen    os.set_brightness(pct)  os.get_brightness()
   session   os.lock()  os.logout()  os.suspend()  os.shutdown()  os.reboot()
   console   os.maximizeconsolewindow()                    (Windows, Linux)
+            os.grepkeys() / os.getkey()  os.keypressed()
             os.hideconsolewindow()  os.showconsolewindow()
-            os.minimizeconsolewindow()
-            os.grepkeys() / os.getkey()  os.keypressed()     (Windows)
+            os.minimizeconsolewindow()                        (Windows)
 
 The calls that DO something rather than report something are statements only:
 lock shutdown reboot suspend logout mute unmute toggle_mute set_volume
