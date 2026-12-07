@@ -430,7 +430,7 @@
       "patterns": [
         {
           "name": "meta.module.access.nexa",
-          "match": "\\b(io|os|dll|file|random|math|crypto|http|tcp|udp|json|time|thread|term|gfx3d|gfx|ui|physics)\\.([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "\\b(io|os|dll|file|random|math|crypto|http|tcp|udp|upnp|json|time|thread|term|gfx3d|gfx|ui|physics)\\.([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": { "name": "entity.name.namespace" },
             "2": { "name": "entity.name.function" }

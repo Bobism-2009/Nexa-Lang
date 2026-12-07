@@ -3,7 +3,7 @@ import { maskComments, maskStrings } from "./nexaIndex";
 import { NEXA_PREDEFINED_MACROS } from "./nexaCompletions";
 
 const MODULES =
-  "io|os|dll|file|random|math|crypto|http|tcp|udp|json|time|thread|term|gfx3d|gfx|ui|physics";
+  "io|os|dll|file|random|math|crypto|http|tcp|udp|upnp|json|time|thread|term|gfx3d|gfx|ui|physics";
 const MODULE_CALL = new RegExp(
   `\\b(${MODULES})\\.([A-Za-z_][A-Za-z0-9_]*)`,
   "g"
