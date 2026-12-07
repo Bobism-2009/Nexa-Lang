@@ -293,6 +293,7 @@ inline int stage_bytes(Dev& d, const void* src, uint64_t n, uint64_t* buf, uint6
     return 1;
 }
 
+// [nexa:vktex-begin]
 inline uint64_t upload_rgba(Dev& d, const void* key, const unsigned char* px, int w, int h, int comp) {
     Gpu& g = gpu();
     if (!px || w < 1 || h < 1) return g.white.view;
@@ -342,6 +343,7 @@ inline uint64_t upload_rgba(Dev& d, const void* key, const unsigned char* px, in
     g.textures.push_back(im);
     return view;
 }
+// [nexa:vktex-end]
 
 inline void close_pass(Dev& d) {
     Gpu& g = gpu();
@@ -474,6 +476,7 @@ inline int ensure_shadow(Dev& d) {
 // colour, and the push-constant block -- is valid on both. It cannot read the
 // texture: declaring a sampler would make it invalid on the untextured
 // pipelines, which have no descriptor set.
+// [nexa:vktex-begin]
 inline void custom_tex_down(Dev& d) {
     Gpu& g = gpu();
     for (int i = 0; i < 2; ++i) {
@@ -494,13 +497,18 @@ inline int custom_tex_pipes(Dev& d) {
     }
     return 1;
 }
+// [nexa:vktex-end]
 // [nexa:vkshader-end]
 inline void destroy_pipes_swap(Dev& d) {
     Gpu& g = gpu();
     if (g.pipeBlit && d.DestroyPipeline) { d.DestroyPipeline(d.device, g.pipeBlit, nullptr); g.pipeBlit = 0; }
+// [nexa:vktex-begin]
     for (int i = 0; i < 2; ++i) if (g.pipeTex[i] && d.DestroyPipeline) { d.DestroyPipeline(d.device, g.pipeTex[i], nullptr); g.pipeTex[i] = 0; }
+// [nexa:vktex-end]
 // [nexa:vkshader-begin]
+// [nexa:vktex-begin]
     custom_tex_down(d);
+// [nexa:vktex-end]
 // [nexa:vkshader-end]
     for (uint64_t fb : g.fbSwapL) if (fb && d.DestroyFramebuffer) d.DestroyFramebuffer(d.device, fb, nullptr);
     g.fbSwapL.clear();
@@ -530,13 +538,15 @@ inline void scene_swapchain(Dev& d) {
         if (!make_fb(d, g.passSwapL, d.views[i], d.depthView, (uint32_t)d.swapW, (uint32_t)d.swapH, &g.fbSwapL[i])) return;
     }
     const At blitAt[] = { {0, 0, 103, 0}, {1, 0, 103, 8} };
-    const At texAt[] = { {0, 0, 106, 0}, {1, 0, 106, 12}, {2, 0, 103, 24} };
     if (!pipe_ex(d, g.sh[9], g.sh[10], 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xF, 16, blitAt, 2, 1, g.layoutBlit, d.pass, &g.pipeBlit)) fail("blit pipe");
+// [nexa:vktex-begin]
+    const At texAt[] = { {0, 0, 106, 0}, {1, 0, 106, 12}, {2, 0, 103, 24} };
     pipe_ex(d, g.sh[11], g.sh[12], 3, 2, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0xF, 32, texAt, 3, 1, g.layoutTex, d.pass, &g.pipeTex[0]);
     pipe_ex(d, g.sh[11], g.sh[12], 3, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0xF, 32, texAt, 3, 1, g.layoutTex, d.pass, &g.pipeTex[1]);
 // [nexa:vkshader-begin]
     custom_tex_pipes(d);
 // [nexa:vkshader-end]
+// [nexa:vktex-end]
 }
 
 inline void scene_down(Dev& d) {
@@ -579,8 +589,17 @@ inline void prime_mesh_sets(Dev& d);
 inline int scene_boot(Dev& d) {
     Gpu& g = gpu();
     if (g.booted) return 1;
-    // The first thirteen of nexa_vk14_spv.inc, kSpvMeshVs to kSpvTexFs, in g.sh's order.
-    for (int i = 0; i < 13; ++i) if (!shader_mod(d, spv(kSpvMeshVs + i), spv_words(kSpvMeshVs + i), &g.sh[i])) { fail("scene shader"); scene_down(d); return 0; }
+    // The first eleven of nexa_vk14_spv.inc, kSpvMeshVs to kSpvBlitFs, in g.sh's
+    // order; then the textured pair, g.sh[11] and [12], kept apart there. One
+    // loop, so the words are fetched from one place.
+    int nsh = 11;
+// [nexa:vktex-begin]
+    nsh = 13;
+// [nexa:vktex-end]
+    for (int i = 0; i < nsh; ++i) {
+        const int k = i < 11 ? kSpvMeshVs + i : kSpvTexVs - 11 + i;
+        if (!shader_mod(d, spv(k), spv_words(k), &g.sh[i])) { fail("scene shader"); scene_down(d); return 0; }
+    }
     auto samp = [&](uint64_t* out, uint32_t filter, uint32_t addr, uint32_t border) {
         struct Samp { uint32_t sType; const void* pNext; uint32_t flags; uint32_t mag, minf, mip, u, v, w; float bias; uint32_t anisoEn; float maxAniso; uint32_t cmpEn, cmp; float minLod, maxLod; uint32_t border, unnorm; } s{};
         s.sType = 31; s.mag = s.minf = filter; s.mip = filter ? 1u : 0u; s.u = s.v = s.w = addr; s.border = border;
@@ -598,6 +617,7 @@ inline int scene_boot(Dev& d) {
     if (!layout_of(d, skyB, 6, 0x11, 0, 80, 0, 0, 0, 0, &g.slSky, &g.layoutSky)) { fail("sky layout"); scene_down(d); return 0; }
     if (!layout_of(d, partB, 2, 0, 0, 0, 0, 0, 0, 0, &g.slPart, &g.layoutPart)) { fail("part layout"); scene_down(d); return 0; }
     if (!layout_of(d, oneB, 1, 0, 0, 0, 0, 0, 0, 0, &g.slBlit, &g.layoutBlit)) { fail("blit layout"); scene_down(d); return 0; }
+// [nexa:vktex-begin]
 // [nexa:vkshader-begin]
     // One wide range rather than two narrow ones: a custom shader declares the
     // same mat4-plus-sixteen-floats block it declares on the untextured path,
@@ -610,6 +630,7 @@ inline int scene_boot(Dev& d) {
 // [nexa:novkshader-begin]
     if (!layout_of(d, oneB, 1, 1, 0, 64, 1, 0x10, 64, 4, &g.slTex, &g.layoutTex)) { fail("tex layout"); scene_down(d); return 0; }
 // [nexa:novkshader-end]
+// [nexa:vktex-end]
     struct Range { uint32_t stage, offset, size; } pc{ 1, 0, 64 };
     struct PL2 { uint32_t sType; const void* pNext; uint32_t flags; uint32_t setCount; const void* sets; uint32_t pcCount; const Range* pc; } pl2{};
     pl2.sType = 30; pl2.pcCount = 1; pl2.pc = &pc;
@@ -628,7 +649,9 @@ inline int scene_boot(Dev& d) {
     if (!alloc_sets(d, g.slBlit, 1, g.texSets)) { fail("blit set"); scene_down(d); return 0; }
     g.setBlit = g.texSets.empty() ? 0 : g.texSets[0];
     g.texSets.clear();
+// [nexa:vktex-begin]
     if (!alloc_sets(d, g.slTex, 128, g.texSets)) { fail("tex sets"); scene_down(d); return 0; }
+// [nexa:vktex-end]
     if (!buffer_alloc(d, 1072, 0x10, &g.sceneBuf, &g.sceneMem, &g.sceneMap)) { fail("scene ubo"); scene_down(d); return 0; }
     if (!buffer_alloc(d, 2048ull * 512ull, 0x10, &g.drawBuf, &g.drawMem, &g.drawMap)) { fail("draw ubo"); scene_down(d); return 0; }
     if (!buffer_alloc(d, 256, 0x10, &g.partBuf, &g.partMem, &g.partMap)) { fail("part ubo"); scene_down(d); return 0; }
@@ -768,6 +791,7 @@ inline int draw_slot(const void* draw) {
     return g.drawN++;
 }
 
+// [nexa:vktex-begin]
 inline int tex_hit(const void* key, int w, int h) {
     if (!key || w < 1 || h < 1) return 1;
     Gpu& g = gpu();
@@ -775,6 +799,7 @@ inline int tex_hit(const void* key, int w, int h) {
         if (im.key == key && im.keyW == w && im.keyH == h && im.view) return 1;
     return 0;
 }
+// [nexa:vktex-end]
 
 inline void prime_mesh_sets(Dev& d) {
     Gpu& g = gpu();
@@ -867,6 +892,7 @@ inline void mesh_draw_kept(uint64_t off, int nvert, const void* draw, int kind) 
 
 struct Pix { const unsigned char* p; int w, h; };
 
+// [nexa:vktex-begin]
 inline void mat_draw_buf(uint64_t buf, uint64_t off, int nvert, const void* draw, int blend, const Pix maps[5]) {
     Dev& d = dev();
     Gpu& g = gpu();
@@ -957,7 +983,9 @@ inline void sky_draw(const float* xyz, int nvert, const void* pc, const Pix face
 inline void sky_draw_kept(uint64_t off, int nvert, const void* pc, const Pix faces[6]) {
     sky_draw_buf(dev().sbuf, off, nvert, pc, faces);
 }
+// [nexa:vktex-end]
 
+// [nexa:vktex-begin]
 inline void part_draw(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, const void* cam) {
     Dev& d = dev();
     Gpu& g = gpu();
@@ -982,6 +1010,7 @@ inline void part_draw(const float* xyz, int nvert, const unsigned char* rgba, in
     d.CmdBindVertexBuffers(d.cmd, 0, 1, &d.vbuf, &off);
     d.CmdDraw(d.cmd, (uint32_t)nvert, 1, 0, 0);
 }
+// [nexa:vktex-end]
 
 inline void depth_range(float a, float b) {
     Dev& d = dev();
@@ -990,6 +1019,7 @@ inline void depth_range(float a, float b) {
     if (g.inColor) vp_scene(d);
 }
 
+// [nexa:vktex-begin]
 inline void draw_tex(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, int cutout, int twoSided, const float* mvp) {
     Dev& d = dev();
     Gpu& g = gpu();
@@ -1035,6 +1065,7 @@ inline void draw_tex(const float* xyz, int nvert, const unsigned char* rgba, int
     d.CmdBindVertexBuffers(d.cmd, 0, 1, &d.vbuf, &off);
     d.CmdDraw(d.cmd, (uint32_t)nvert, 1, 0, 0);
 }
+// [nexa:vktex-end]
 
 inline void scene_finish(Dev& d) {
     Gpu& g = gpu();

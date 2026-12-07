@@ -2593,7 +2593,8 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             // nothing between the two samples to report.
             {
                 std::string g3 = gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
-                                                 usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
+                                                 usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge,
+                                                 usage.gfx3dTexture);
                 if (usage.gfx3dSave) gfx3dApplySaveHook(g3);
                 if (usage.gfx3dWeather) gfx3dApplyWeather(g3, usage.gfx3dTerrain);
                 if (usage.gfx3dMouseLook) gfx3dApplyMouseLook(g3);

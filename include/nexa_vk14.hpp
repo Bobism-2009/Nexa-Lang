@@ -166,7 +166,9 @@ struct Dev {
     NEXA_VK_FN(CmdCopyBufferToImage, void(__stdcall*)(void*, uint64_t, uint64_t, uint32_t, uint32_t, const void*))
     NEXA_VK_FN(CmdCopyImageToBuffer, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, const void*))
     NEXA_VK_FN(CmdResolveImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*))
+// [nexa:vktex-begin]
     NEXA_VK_FN(CmdBlitImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*, uint32_t))
+// [nexa:vktex-end]
     NEXA_VK_FN(CreateBuffer, int32_t(__stdcall*)(void*, const void*, const void*, uint64_t*))
     NEXA_VK_FN(DestroyBuffer, void(__stdcall*)(void*, uint64_t, const void*))
     NEXA_VK_FN(GetBufferMemoryRequirements, void(__stdcall*)(void*, uint64_t, void*))
@@ -810,7 +812,9 @@ inline int open(void* hwnd, int vsyncOn) {
     NEXA_LOAD(CmdCopyBufferToImage, "vkCmdCopyBufferToImage")
     NEXA_LOAD(CmdCopyImageToBuffer, "vkCmdCopyImageToBuffer")
     NEXA_LOAD(CmdResolveImage, "vkCmdResolveImage")
+// [nexa:vktex-begin]
     NEXA_LOAD(CmdBlitImage, "vkCmdBlitImage")
+// [nexa:vktex-end]
     NEXA_LOAD(CreateBuffer, "vkCreateBuffer")
     NEXA_LOAD(DestroyBuffer, "vkDestroyBuffer")
     NEXA_LOAD(GetBufferMemoryRequirements, "vkGetBufferMemoryRequirements")
@@ -971,7 +975,9 @@ inline int begin(float r, float g, float b, int w, int h) {
 // position and colour, six floats, and the transform arrives as this
 // renderer's push constant.
 inline void custom_down(Dev& d) {
+// [nexa:vktex-begin]
     custom_tex_down(d);
+// [nexa:vktex-end]
     if (d.pipeCustomTri && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeCustomTri, nullptr);
     if (d.pipeCustomTwo && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeCustomTwo, nullptr);
     if (d.pipeCustomLine && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeCustomLine, nullptr);
@@ -1014,10 +1020,12 @@ inline int custom_up(const unsigned int* vw, size_t vbytes, const unsigned int* 
     // Textured geometry is drawn by another pipeline again, so the same two
     // modules are built into that as well. All of it or none: a shader that
     // takes on half a scene is worse than one that is refused.
+// [nexa:vktex-begin]
     if (!custom_tex_pipes(d)) {
         custom_down(d);
         return 0;
     }
+// [nexa:vktex-end]
     return 1;
 }
 
@@ -1185,6 +1193,7 @@ inline void shadow_draw_kept(uint64_t off, int nvert, const float* mvp) { detail
 inline void shadow_end() { detail::shadow_end(); }
 inline void mesh_draw(const float* xyz, int nvert, const void* draw, int kind) { detail::mesh_draw(xyz, nvert, draw, kind); }
 inline void mesh_draw_kept(uint64_t off, int nvert, const void* draw, int kind) { detail::mesh_draw_kept(off, nvert, draw, kind); }
+// [nexa:vktex-begin]
 inline void mat_draw(const float* xyz, int nvert, const void* draw, int blend, const detail::Pix maps[5]) {
     detail::mat_draw(xyz, nvert, draw, blend, maps);
 }
@@ -1197,15 +1206,20 @@ inline void sky_draw(const float* xyz, int nvert, const void* pc, const detail::
 inline void sky_draw_kept(uint64_t off, int nvert, const void* pc, const detail::Pix faces[6]) {
     detail::sky_draw_kept(off, nvert, pc, faces);
 }
+// [nexa:vktex-end]
 inline uint64_t vert_keep(const void* data, uint64_t bytes) { return detail::vert_keep(data, bytes); }
 inline int epoch() { return detail::keep_epoch(); }
+// [nexa:vktex-begin]
 inline void part_draw(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, const void* cam) {
     detail::part_draw(xyz, nvert, rgba, w, h, cam);
 }
+// [nexa:vktex-end]
 inline void depth_range(float a, float b) { detail::depth_range(a, b); }
+// [nexa:vktex-begin]
 inline void draw_tex(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, int cutout, int twoSided, const float* mvp) {
     detail::draw_tex(xyz, nvert, rgba, w, h, cutout, twoSided, mvp);
 }
+// [nexa:vktex-end]
 inline void arm_read(int on) { detail::dev().wantRead = on ? 1 : 0; }
 inline int take_read(std::vector<unsigned char>& rgba, int& w, int& h) {
     detail::Dev& d = detail::dev();

@@ -64,7 +64,7 @@
 namespace nexa {
 
 // Defined below; the runtime is assembled from these three pieces.
-inline std::string gfx3dPlatformCpp(bool shader, bool aa, bool fog);
+inline std::string gfx3dPlatformCpp(bool shader, bool aa, bool fog, bool tex);
 inline std::string gfx3dApiCpp(bool pad, bool aa, bool fog);
 // Splices the multisample path into a runtime string. A program that never
 // calls gfx3d.antialias does not run this, so its source stays as written.
@@ -132,7 +132,8 @@ inline std::string gfx3dModelCpp();
 inline std::string gfx3dEllipsoidCpp();
 
 inline std::string gfx3dRuntimeCpp(bool pad, bool shader, bool aa, bool fog, bool mirror, bool shadow, bool lamp, bool glint, bool bloom,
-                                   bool rays = false, bool grade = false, bool tile = false, bool relief = false, bool merge = false) {
+                                   bool rays = false, bool grade = false, bool tile = false, bool relief = false, bool merge = false,
+                                   bool tex = true) {
     std::string s = R"NEXA_GFX3D(
 // ---------------------------------------------------------------------------
 // std/gfx3d runtime
@@ -678,7 +679,7 @@ static double __nexa_g3_now_ms(void) {
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
 #endif
 }
-)NEXA_GFX3D" + gfx3dPlatformCpp(shader, aa, fog) + gfx3dApiCpp(pad, aa, fog);
+)NEXA_GFX3D" + gfx3dPlatformCpp(shader, aa, fog, tex) + gfx3dApiCpp(pad, aa, fog);
     if (tile) gfx3dApplyTile(s);
     if (merge) gfx3dApplyMerge(s, tile);
     if (mirror) gfx3dApplyMirror(s);
@@ -1699,7 +1700,7 @@ static void __nexa_gfx3d_present(void) {
         "}\n");
 }
 
-inline std::string gfx3dPlatformCpp(bool shader, bool aa, bool fog) {
+inline std::string gfx3dPlatformCpp(bool shader, bool aa, bool fog, bool tex) {
     std::string s = R"NEXA_GFX3D(
 // --- symbol loading ---------------------------------------------------------
 
@@ -3989,7 +3990,7 @@ static int __nexa_g3_mesh_submit(__nexa_G3Mesh& m, __nexa_G3Mesh::Lit& L, const 
         if (n == 0 || L.col.size() < n * 3) return 0;
         float mvp[16];
         __nexa_g3_core_mvp(M, mvp);
-        const int tex = (m.uv.size() >= n * 2) ? __nexa_g3_tex_cur : 0;
+        /*@@VKTEX@@*/const int tex = (m.uv.size() >= n * 2) ? __nexa_g3_tex_cur : 0;
         if (tex > 0 && (size_t)tex < __nexa_g3_texs.size() && !__nexa_g3_texs[(size_t)tex].px.empty()) {
             const __nexa_G3Tex& t = __nexa_g3_texs[(size_t)tex];
             std::vector<float> tmp(n * 8);
@@ -4006,6 +4007,7 @@ static int __nexa_g3_mesh_submit(__nexa_G3Mesh& m, __nexa_G3Mesh::Lit& L, const 
             nexa_vk14::draw_tex(tmp.data(), (int)n, t.px.data(), t.w, t.h, t.cutout, m.two_sided || t.cutout, mvp);
             return 1;
         }
+        /*@@VKTEX-END@@*/
         std::vector<float> tmp(n * 6);
         for (size_t i = 0; i < n; ++i) {
             tmp[i * 6]     = m.pos[i * 3];
@@ -4131,10 +4133,25 @@ static void __nexa_g3_batch_submit(void) {
                 end = (end == std::string::npos) ? vk.size() : end + 1;
                 vk.erase(from, end - from);
             }
+            // The textured half -- the textured pipelines and their shaders,
+            // the upload, its mip levels and the draws that take a picture --
+            // for a program that loads no texture, which nothing would reach;
+            // and what stands in for it there, for one that does.
+            const char* tb = tex ? "// [nexa:novktex-begin]" : "// [nexa:vktex-begin]";
+            const char* te = tex ? "// [nexa:novktex-end]" : "// [nexa:vktex-end]";
+            for (;;) {
+                const size_t from = vk.find(tb);
+                if (from == std::string::npos) break;
+                const size_t to = vk.find(te, from);
+                if (to == std::string::npos) break;
+                size_t end = vk.find('\n', to);
+                end = (end == std::string::npos) ? vk.size() : end + 1;
+                vk.erase(from, end - from);
+            }
             // And the brackets around the half that stayed: they are a note to
             // whoever edits the header, not something to ship in the program.
-            const char* keptMarks[2] = { "// [nexa:vkshader-", "// [nexa:novkshader-" };
-            for (int m = 0; m < 2; ++m) {
+            const char* keptMarks[4] = { "// [nexa:vkshader-", "// [nexa:novkshader-", "// [nexa:vktex-", "// [nexa:novktex-" };
+            for (int m = 0; m < 4; ++m) {
                 for (;;) {
                     const size_t at2 = vk.find(keptMarks[m]);
                     if (at2 == std::string::npos) break;
@@ -4147,6 +4164,21 @@ static void __nexa_g3_batch_submit(void) {
         // The renderer's shaders are DEFLATEd (nexa_vk14_spv.inc), so the
         // decoder goes in ahead of it.
         s.replace(at, mark.size(), inflateRuntimeCpp() + vk);
+    }
+    // A shape's draw on Vulkan takes the textured way only when it wears a
+    // texture, which a program that loads none never does.
+    {
+        const std::string a = "        /*@@VKTEX@@*/", b = "        /*@@VKTEX-END@@*/\n";
+        const size_t from = s.find(a);
+        const size_t to = from == std::string::npos ? from : s.find(b, from);
+        if (to != std::string::npos) {
+            if (tex) {
+                s.erase(to, b.size());
+                s.erase(from + 8, a.size() - 8);
+            } else {
+                s.erase(from, to + b.size() - from);
+            }
+        }
     }
     if (aa) gfx3dApplyAa(s);
     if (fog) gfx3dApplyFog(s);

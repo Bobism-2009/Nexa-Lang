@@ -743,6 +743,12 @@ look_case "no post kit" '    gfx3d.shadow();' '__nexa_g3_shadow_recv' '__nexa_g3
 # with no glint carries none of it; one with glint carries no bracket.
 look_case "glint over textures" '    gfx3d.glint();' '__nexa_g3_glint_over __nexa_g3_mesh_submit_raw' 'nexa:vkglint'
 look_case "no glint" '    gfx3d.lamp(0, 1, 0, 4);' '__nexa_g3_lamp_on' '__nexa_g3_glint_over|__nexa_g3_mesh_submit_raw|pipeAddTri|set_add|nexa:vkglint'
+# Vulkan's textures (the upload, its mipmaps by blit, the textured pipelines,
+# their SPIR-V) are a slice of their own, bracketed vktex in nexa_vk14*.hpp:
+# a program that loads no texture carries none, one that does carries no bracket.
+look_case "vk textures" '    let t = gfx3d.texture("a.png");
+    gfx3d.use(t);' 'upload_rgba draw_tex( CmdBlitImage g.pipeTex' 'nexa:vktex|nexa:novktex'
+look_case "vk no textures" '    gfx3d.lamp(0, 1, 0, 4);' '__nexa_g3_lamp_on' 'upload_rgba|draw_tex\(|CmdBlitImage|g\.pipeTex|custom_tex_pipes|nexa:vktex|nexa:novktex'
 # A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
 # none of it, gfx3d.use(t, size) carries the scaling and the call.
 look_case "use plain" '    let t = gfx3d.texture("a.png");
@@ -2153,14 +2159,24 @@ else
     fi
 fi
 # Sliced: a 3D program with textures and no custom shader keeps the narrow
-# layout it had, and carries none of this.
-if ! grep -q 'layout_of(d, oneB, 1, 1, 0, 64, 1, 0x10, 64, 4' "$WORK/sp/plain.cpp"; then
+# layout it had, and carries none of this. (With no texture either, there is
+# no textured layout at all: the "vk no textures" look case.)
+printf '%s' '#include <std/gfx3d>
+fn main() {
+    gfx3d.open("t", 320, 240);
+    gfx3d.use(gfx3d.texture("t.png"));
+    gfx3d.cube(0.0, 0.0, 0.0, 1.0, 200, 80, 80);
+    return 0;
+}
+' > "$WORK/sp/plaintex.nxa"
+"$NEXAC" "$WORK/sp/plaintex.nxa" --source "$WORK/sp/plaintex.cpp" < /dev/null > /dev/null 2>&1
+if ! grep -q 'layout_of(d, oneB, 1, 1, 0, 64, 1, 0x10, 64, 4' "$WORK/sp/plaintex.cpp"; then
     echo "FAIL shader: a program with no shader lost the narrow textured layout"
     fails=$((fails + 1))
 else
     left=""
     for sym in pipeCustomTex custom_tex_pipes useCustom; do
-        grep -q "$sym" "$WORK/sp/plain.cpp" && left="$left $sym"
+        grep -q "$sym" "$WORK/sp/plaintex.cpp" && left="$left $sym"
     done
     if [ -n "$left" ]; then
         echo "FAIL shader: a program with no shader still carries:$left"
