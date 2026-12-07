@@ -524,6 +524,17 @@ static int __nexa_gfx3d_lamp_off(void) {
         "        L.gl_stale = 0;\n"
         "    }\n");
 
+    // The fixed-function window multiplies a texture by the vertex colour, so
+    // a textured shape takes the lamp in that colour, at each corner, as on
+    // OpenGL 3.3 and Vulkan. Its shaders only light plain shapes.
+    put("    __nexa_gl.VertexPointer(3, NEXA_GL_FLOAT, 0, m.pos.data());\n",
+        "    __nexa_gl.VertexPointer(3, NEXA_GL_FLOAT, 0, m.pos.data());\n"
+        "    if (__nexa_g3_lamp_on && __nexa_g3_tex_cur && !m.uv.empty()) {\n"
+        "        __nexa_g3_lamp_col = L.col;\n"
+        "        __nexa_g3_lamp_pack(__nexa_g3_lamp_col.data(), 3, 0, (int)(m.pos.size() / 3),\n"
+        "            m.pos.data(), m.nrm.empty() ? nullptr : m.nrm.data(), M, m.two_sided);\n"
+        "        col = __nexa_g3_lamp_col.data();\n"
+        "    }\n");
     put("        nexa_vk14::draw(tmp.data(), (int)n, 0, m.two_sided, mvp);\n",
         "        __nexa_g3_lamp_pack(tmp.data(), 6, 3, (int)n, m.pos.data(), m.nrm.empty() ? nullptr : m.nrm.data(), M, m.two_sided);\n"
         "        nexa_vk14::draw(tmp.data(), (int)n, 0, m.two_sided, mvp);\n");

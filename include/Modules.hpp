@@ -2594,6 +2594,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             {
                 std::string g3 = gfx3dRuntimeCpp(usage.gfx3dPad, usage.gfx3dShader, usage.gfx3dAa, usage.gfx3dFog, usage.gfx3dMirror, usage.gfx3dShadow, usage.gfx3dLamp, usage.gfx3dGlint, usage.gfx3dBloom,
                                                  usage.gfx3dRays, usage.gfx3dGrade, usage.gfx3dTile, usage.gfx3dRelief, usage.gfx3dMerge);
+                if (usage.gfx3dSave) gfx3dApplySaveHook(g3);
                 if (usage.gfx3dWeather) gfx3dApplyWeather(g3, usage.gfx3dTerrain);
                 if (usage.gfx3dMouseLook) gfx3dApplyMouseLook(g3);
                 if (usage.gfx3dGltf) gfx3dApplyGltfRuntime(g3);
@@ -2645,7 +2646,7 @@ static void __nexa_notify_wait() { while (__nexa_notify_live > 0) Sleep(20); }
             if (gfxDraws && usage.gfx3dShadow) gfx3dApplyShadowOverlay(ov);
             out += ov;
             // Last: it reads gfx3d's frame and, when there is one, gfx's layer.
-            if (usage.gfx3dSave) out += gfx3dSaveCpp(gfxDraws);
+            if (usage.gfx3dSave) out += gfx3dSaveCpp(gfxDraws, usage.gfx3dBloom || usage.gfx3dRays || usage.gfx3dGrade);
         }
         if (hasJson() && usage.json) {
             out += jsonRuntimeCpp();

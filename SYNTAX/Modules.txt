@@ -1627,11 +1627,12 @@ ARGUMENT TYPES
                                  - the same, with a colour 0..255. A colour is
                                    three numbers or none. A reach of 0 or less
                                    turns the lamp off and answers 0. Lines are
-                                   not lit, and neither is a shape wearing a
-                                   texture. On Vulkan the lamp is added at each
+                                   not lit. On Vulkan the lamp is added at each
                                    corner, and a shadow there darkens it with
                                    the sun. The OpenGL window adds it after the
-                                   shadow, so a lamp in the shade stays bright
+                                   shadow, so a lamp in the shade stays bright;
+                                   a shape wearing a texture takes it there the
+                                   Vulkan way, at each corner, under the shadow
   gfx3d.lamp()                   - turn the lamp off, and answer 0.
                                    A program that never calls any of these
                                    carries none of this
@@ -1657,8 +1658,7 @@ ARGUMENT TYPES
                                    answers 1. A dim surface is left as it is.
                                    The glow is added
                                    once the picture is drawn, so a highlight,
-                                   a lamp and the sun can all bloom. A Vulkan
-                                   window has no glow
+                                   a lamp and the sun can all bloom
   gfx3d.bloom(level)             - how strong that glow is, from 0 to 255.
                                    0 turns it off and answers 0. A program
                                    that never calls either form carries none
@@ -1692,8 +1692,9 @@ ARGUMENT TYPES
                                    off and answers 0
   These four work on the frame already drawn, after the glow and before
   anything drawn over the scene as text or overlay, so the glow is exposed
-  and coloured with the rest. Like the glow they are the default OpenGL
-  window's: a Vulkan or 3.3 window, and a browser build, are shown as drawn.
+  and coloured with the rest. The glow, the shafts and these four look the
+  same on every renderer: the OpenGL window, OpenGL 3.3, Vulkan 1.4 and the
+  browser (WebGL).
   The shafts are one slice and exposure, grade and vignette another; a
   program that calls none of them carries none of it. A sunlit room, the
   way Examples/sunlit_hall_demo.nxa builds one:
@@ -1794,7 +1795,9 @@ ARGUMENT TYPES
                                    path is empty, the backend cannot read its frame
                                    back, or the file could not be written whole.
                                    The picture is what the player would see: the 3D
-                                   frame drawn so far, with the std/gfx layer
+                                   frame drawn so far, with gfx3d.bloom, rays,
+                                   exposure, grade and vignette applied and the
+                                   std/gfx layer
                                    blended over it as gfx3d.present blends it. Call
                                    it after drawing and before gfx3d.present; after
                                    the present the frame is gone. Its size is the
@@ -1804,9 +1807,12 @@ ARGUMENT TYPES
                                    For a program that checks its own picture: a
                                    scripted run that saves frames, a bug report with
                                    the frame that went wrong.
-                                   OpenGL (both renderers) and WebGL read it back;
-                                   Vulkan 1.4 has no readback yet and answers 0.
-                                   Tested on Windows with OpenGL and OpenGL 3.3
+                                   OpenGL (both renderers) and WebGL read it back
+                                   at once. Vulkan 1.4 reads it at the next
+                                   gfx3d.present and writes the file then; the call
+                                   answers 1 and a failed write is not reported.
+                                   Tested on Windows with OpenGL, OpenGL 3.3 and
+                                   Vulkan 1.4, Linux with OpenGL, and WebGL
   CUSTOM SHADERS
   gfx3d ships its own shaders; these put yours in their place.
   gfx3d.shader(vert, frag)       - compile a GLSL pair; a handle, or 0

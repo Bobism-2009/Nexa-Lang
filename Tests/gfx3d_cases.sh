@@ -665,6 +665,10 @@ look_case "bloom only" '    gfx3d.bloom();' '__nexa_g3_bloom_present' '__nexa_g3
 look_case "rays only" '    gfx3d.rays();' '__nexa_g3_look_present uSun __nexa_gfx3d_rays_set' 'uGrade|__nexa_gfx3d_exposure|nexaShoulder'
 look_case "grade only" '    gfx3d.exposure(130);' '__nexa_g3_look_present uGrade nexaShoulder __nexa_gfx3d_vignette_set' 'uSun|__nexa_gfx3d_rays|__nexa_g3_bloom'
 look_case "all four" '    gfx3d.bloom(); gfx3d.rays(); gfx3d.exposure(130); gfx3d.grade(80, 20); gfx3d.vignette(100);' '__nexa_g3_bloom_present __nexa_g3_look_present uSun uGrade' ''
+# The effects run on every renderer through one shared kit: the GL passes,
+# the Vulkan passes and their SPIR-V. A program with no effect carries none.
+look_case "post kit" '    gfx3d.bloom();' '__nexa_g3p_run __nexa_g3p_quad __nexa_vk_post __nexa_pp_spvz' ''
+look_case "no post kit" '    gfx3d.shadow();' '__nexa_g3_shadow_recv' '__nexa_g3p_|__nexa_vk_post|__nexa_VkPP|__nexa_pp_spvz'
 # A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
 # none of it, gfx3d.use(t, size) carries the scaling and the call.
 look_case "use plain" '    let t = gfx3d.texture("a.png");

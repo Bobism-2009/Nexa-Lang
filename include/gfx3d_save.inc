@@ -17,12 +17,31 @@
 // taking a screenshot of the desktop.
 //
 // Backends: OpenGL (fixed-function and 3.3 core) and WebGL read with
-// glReadPixels. Vulkan 1.4 has no readback yet and returns 0.
+// glReadPixels. Vulkan 1.4 has not drawn the frame yet when it is called --
+// the frame is recorded, and runs on the GPU at gfx3d.present -- so there the
+// call asks for the frame and answers 1, and the file is written when
+// gfx3d.present has shown it.
+//
+// Bloom and the look (rays, exposure, grade, vignette) are drawn into the
+// frame first when the program has them: they are part of what the player
+// sees, and gfx3d.present then finds them done rather than drawing them twice.
 //
 // A program that never calls it carries none of it: the slice is appended
 // after the gfx3d runtime and the std/gfx layer only when it is called, and
 // the layer blend only when the program has that layer.
-inline std::string gfx3dSaveCpp(bool overlay) {
+// On Vulkan the file is written after gfx3d.present has shown the frame.
+inline void gfx3dApplySaveHook(std::string& s) {
+    const std::string at = "    __nexa_g3_overlay_present();\n    __nexa_g3_platform_swap();\n";
+    const size_t i = s.find(at);
+    if (i != std::string::npos) {
+        s.insert(i + at.size(), "#if defined(_WIN32)\n    __nexa_g3_sv_after();\n#endif\n");
+    }
+    const std::string cam = "static void __nexa_g3_apply_camera(void) {\n";
+    const size_t j = s.find(cam);
+    if (j != std::string::npos) s.insert(j, "#if defined(_WIN32)\nstatic void __nexa_g3_sv_after(void);\n#endif\n");
+}
+
+inline std::string gfx3dSaveCpp(bool overlay, bool post) {
     std::string s = R"NEXA_SV(
 // --- gfx3d.save ---------------------------------------------------------------
 #if defined(NEXA_WASM)
@@ -37,35 +56,9 @@ static void __nexa_g3_sv_le(std::string& out, unsigned int v, int bytes) {
     for (int i = 0; i < bytes; i++) out.push_back((char)(unsigned char)((v >> (8 * i)) & 0xFF));
 }
 
-static int __nexa_gfx3d_save(const std::string& path) {
-    if (path.empty() || !__nexa_g3.ready || __nexa_g3.closed) return 0;
-    if (__nexa_g3.vulkan) return 0;
-    typedef void (NEXA_GLAPI *read_fn)(__nexa_GLint, __nexa_GLint, __nexa_GLsizei, __nexa_GLsizei,
-                                       __nexa_GLenum, __nexa_GLenum, void*);
-    typedef void (NEXA_GLAPI *geti_fn)(__nexa_GLenum, __nexa_GLint*);
-#if defined(NEXA_WASM)
-    read_fn readPixels = glReadPixels;
-    geti_fn getIntegerv = glGetIntegerv;
-#else
-    read_fn readPixels = (read_fn)__nexa_g3_sym("glReadPixels");
-    geti_fn getIntegerv = (geti_fn)__nexa_g3_sym("glGetIntegerv");
-#endif
-    if (!readPixels) return 0;
-    // The viewport is the framebuffer's size in pixels, which a HiDPI display
-    // makes larger than the window's size in points.
-    int w = __nexa_g3.w, h = __nexa_g3.h;
-    if (getIntegerv) {
-        __nexa_GLint vp[4] = {0, 0, 0, 0};
-        getIntegerv(0x0BA2u /* GL_VIEWPORT */, vp);
-        if (vp[2] > 0 && vp[3] > 0) { w = (int)vp[2]; h = (int)vp[3]; }
-    }
-    if (w < 1 || h < 1) return 0;
-    // RGBA rows are always 4-byte aligned, so the default pack alignment is
-    // right for them. GL's row 0 is the bottom one, as a BMP's is.
-    std::vector<unsigned char> px((size_t)w * (size_t)h * 4);
-    readPixels(0, 0, (__nexa_GLsizei)w, (__nexa_GLsizei)h,
-               0x1908u /* GL_RGBA */, 0x1401u /* GL_UNSIGNED_BYTE */, px.data());
-/*@@SAVE_OVERLAY@@*/
+// The picture as a 24-bit BMP. px is RGBA, w by h, bottom row first -- GL's
+// order, and a BMP's.
+static int __nexa_g3_sv_write(const std::string& path, const std::vector<unsigned char>& px, int w, int h) {
     size_t stride = ((size_t)w * 3 + 3) & ~(size_t)3;
     size_t pixels = stride * (size_t)h;
     std::string out;
@@ -103,6 +96,64 @@ static int __nexa_gfx3d_save(const std::string& path) {
     if (std::fclose(f) != 0 || n != out.size()) return 0;
     return 1;
 }
+
+#if defined(_WIN32)
+// Vulkan: where the next frame goes, once gfx3d.present has shown it.
+static std::string __nexa_g3_sv_path;
+static void __nexa_g3_sv_after(void) {
+    if (__nexa_g3_sv_path.empty()) return;
+    std::string path;
+    path.swap(__nexa_g3_sv_path);
+    std::vector<unsigned char> top;
+    int w = 0, h = 0;
+    if (!nexa_vk14::take_read(top, w, h) || w < 1 || h < 1) return;
+    // Vulkan's first row is the top one.
+    std::vector<unsigned char> px(top.size());
+    for (int y = 0; y < h; y++)
+        std::memcpy(&px[(size_t)y * (size_t)w * 4], &top[(size_t)(h - 1 - y) * (size_t)w * 4], (size_t)w * 4);
+    __nexa_g3_sv_write(path, px, w, h);
+}
+#endif
+
+static int __nexa_gfx3d_save(const std::string& path) {
+    if (path.empty() || !__nexa_g3.ready || __nexa_g3.closed) return 0;
+#if defined(_WIN32)
+    if (__nexa_g3.vulkan) {
+        // The std/gfx layer is drawn by the renderer itself, before the read.
+        nexa_vk14::arm_read(1);
+        __nexa_g3_sv_path = path;
+        return 1;
+    }
+#endif
+    typedef void (NEXA_GLAPI *read_fn)(__nexa_GLint, __nexa_GLint, __nexa_GLsizei, __nexa_GLsizei,
+                                       __nexa_GLenum, __nexa_GLenum, void*);
+    typedef void (NEXA_GLAPI *geti_fn)(__nexa_GLenum, __nexa_GLint*);
+#if defined(NEXA_WASM)
+    read_fn readPixels = glReadPixels;
+    geti_fn getIntegerv = glGetIntegerv;
+#else
+    read_fn readPixels = (read_fn)__nexa_g3_sym("glReadPixels");
+    geti_fn getIntegerv = (geti_fn)__nexa_g3_sym("glGetIntegerv");
+#endif
+    if (!readPixels) return 0;
+/*@@SAVE_POST@@*/
+    // The viewport is the framebuffer's size in pixels, which a HiDPI display
+    // makes larger than the window's size in points.
+    int w = __nexa_g3.w, h = __nexa_g3.h;
+    if (getIntegerv) {
+        __nexa_GLint vp[4] = {0, 0, 0, 0};
+        getIntegerv(0x0BA2u /* GL_VIEWPORT */, vp);
+        if (vp[2] > 0 && vp[3] > 0) { w = (int)vp[2]; h = (int)vp[3]; }
+    }
+    if (w < 1 || h < 1) return 0;
+    // RGBA rows are always 4-byte aligned, so the default pack alignment is
+    // right for them. GL's row 0 is the bottom one, as a BMP's is.
+    std::vector<unsigned char> px((size_t)w * (size_t)h * 4);
+    readPixels(0, 0, (__nexa_GLsizei)w, (__nexa_GLsizei)h,
+               0x1908u /* GL_RGBA */, 0x1401u /* GL_UNSIGNED_BYTE */, px.data());
+/*@@SAVE_OVERLAY@@*/
+    return __nexa_g3_sv_write(path, px, w, h);
+}
 )NEXA_SV";
     // The std/gfx layer, blended as gfx3d.present blends it: straight alpha,
     // source over. Its row 0 is the top of the picture, GL's the bottom. Only
@@ -123,5 +174,7 @@ static int __nexa_gfx3d_save(const std::string& path) {
         "        }\n"
         "    }\n";
     s.replace(s.find(mark), mark.size(), blend);
+    const std::string postMark = "/*@@SAVE_POST@@*/\n";
+    s.replace(s.find(postMark), postMark.size(), post ? "    __nexa_g3p_run();\n" : "");
     return s;
 }

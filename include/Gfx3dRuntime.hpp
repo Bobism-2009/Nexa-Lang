@@ -87,6 +87,8 @@ inline void gfx3dApplyBloom(std::string& s);
 // gfx3d.rays, exposure, grade and vignette: shafts from the sun and how the
 // finished frame is exposed and coloured. Two slices, each off unless asked.
 inline void gfx3dApplyLook(std::string& s, bool rays, bool grade);
+// gfx3d_post.inc: what bloom and the look draw with, on every GL renderer.
+inline void gfx3dApplyPost(std::string& s, bool bloom, bool rays, bool grade);
 // gfx3d.use(t, size): a texture repeated every size units. Off unless asked.
 inline void gfx3dApplyTile(std::string& s);
 // gfx3d.relief(h, depth): a height image that bends the light and the texture
@@ -655,6 +657,7 @@ static double __nexa_g3_now_ms(void) {
     if (glint) gfx3dApplyGlint(s);
     if (bloom) gfx3dApplyBloom(s);
     gfx3dApplyLook(s, rays, grade);
+    gfx3dApplyPost(s, bloom, rays, grade);
     if (relief) gfx3dApplyRelief(s);
     return s;
 }
@@ -1130,6 +1133,8 @@ static void __nexa_g3_platform_camera(void) {
 #include "gfx3d_shadow.inc"
 #include "gfx3d_lamp.inc"
 #include "gfx3d_glint.inc"
+#include "gfx3d_post_vk.inc"
+#include "gfx3d_post.inc"
 #include "gfx3d_bloom.inc"
 #include "gfx3d_look.inc"
 #include "gfx3d_tile.inc"
