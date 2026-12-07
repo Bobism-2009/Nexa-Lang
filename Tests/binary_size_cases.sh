@@ -32,8 +32,8 @@
 #              happens to spell it alone.
 #
 #   hello      Windows: hello world starts on NexaC's own entry point, not MinGW's
-#              crt2.o, so it carries none of the C runtime's startup code: under
-#              6KB (it was 13.8KB), prints, and exits 0. Linux (glibc 2.34+): the
+#              crt2.o, so it carries none of the C runtime's startup code: 4KB at
+#              most (it was 13.8KB), prints, and exits 0. Linux (glibc 2.34+): the
 #              same below glibc's crt1.o, under 6KB on x86-64 (it was 14.4KB) and
 #              36KB on aarch64, whose 16KB pages set the floor.
 #
@@ -275,8 +275,9 @@ else
     echo "skip size, literal (Windows and Linux only)"
 fi
 
+# The most hello world may be. Windows: 4096, what it is -- a byte more is a regression.
 HELLO_MAX=
-[ "$WINDOWS" = 1 ] && HELLO_MAX=6144
+[ "$WINDOWS" = 1 ] && HELLO_MAX=4096
 if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')
     if [ -n "$glibc" ] && [ "$glibc" -ge 34 ]; then
@@ -296,7 +297,7 @@ fn main() {
     if "$NEXAC" "$WORK/hello.nxa" -o "$WORK/hello$EXE" > "$WORK/bh.log" 2>&1; then
         size=$(wc -c < "$WORK/hello$EXE" | tr -d ' ')
         out=$("$WORK/hello$EXE" | tr -d "$CR"); rc=$?
-        if [ "$size" -ge "$HELLO_MAX" ]; then bad hello "$size bytes, $HELLO_MAX or more (the startup code is back?)"
+        if [ "$size" -gt "$HELLO_MAX" ]; then bad hello "$size bytes, over $HELLO_MAX (the startup code is back?)"
         elif [ "$out" != "Hello, Nexa" ] || [ $rc -ne 0 ]; then bad hello "printed [$out], exit $rc"
         else ok "hello ($size bytes)"; fi
     else

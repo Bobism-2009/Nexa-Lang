@@ -9845,6 +9845,16 @@ private:
     // io.println of a slice or map: [1, 2, 3], ["a", "b"], {"k": 1}, nested as
     // deep as the value is. Text inside is quoted, so ["a b"] is one element.
     mutable bool needShow_ = false;
+
+    // A literal's value in decimal, as printf would print it; false when it does not have one
+    // printf would agree with (a negative past long long, which C++ wraps).
+    static bool intLiteralDecimal(const IntLiteralText& lit, std::string& digits) {
+        if (!lit.valid) return false;
+        if (lit.negative && lit.magnitude > 9223372036854775808ULL) return false;
+        digits = std::to_string(lit.magnitude);
+        if (lit.negative && lit.magnitude != 0) digits = "-" + digits;
+        return true;
+    }
     static constexpr const char* kForeignTextRuntime = R"NEXA_TEXT(#include <cstdio>
 #include <string>
 #include <type_traits>
@@ -10162,6 +10172,162 @@ static std::string __nexa_show(const std::map<K, V>& m) {
 }
 )NEXA_SHOW";
 
+    // An argument a line of them can print through one printf with the others: a literal
+    // (kind 1, text) or a number or char from variables and arithmetic (kind 2, a
+    // conversion). 0 for anything else, which prints by itself as before: a string that is
+    // not a literal (it can hold a \0, where %s would stop), a value with a printer of its
+    // own, or anything that calls something or can stop the program -- what a call prints,
+    // and an index error, have to come after the arguments before it.
+    static bool printPure(const AstNode& n) {
+        switch (n.type) {
+            case AstNode::Type::ExprIntLiteral:
+            case AstNode::Type::ExprFloatLiteral:
+            case AstNode::Type::ExprCharLiteral:
+            case AstNode::Type::ExprBoolLiteral:
+            case AstNode::Type::ExprVarRef:
+            case AstNode::Type::ExprAdd:
+            case AstNode::Type::ExprSub:
+            case AstNode::Type::ExprMul:
+            case AstNode::Type::ExprBitAnd:
+            case AstNode::Type::ExprBitOr:
+            case AstNode::Type::ExprBitXor:
+            case AstNode::Type::ExprShl:
+            case AstNode::Type::ExprShr:
+            case AstNode::Type::ExprBitNot:
+            case AstNode::Type::ExprCast:
+            case AstNode::Type::ExprMember:
+            case AstNode::Type::ExprLen:
+            case AstNode::Type::ExprTernary:
+                break;
+            default:
+                return false;
+        }
+        for (const AstNode& c : n.children) {
+            if (!printPure(c)) return false;
+        }
+        return true;
+    }
+
+    int printfPieceKind(const AstNode& arg, const std::map<std::string, std::string>& varMap,
+                        const std::map<std::string, bool>& varIsEnum) const {
+        if (arg.type == AstNode::Type::ExprStringLiteral) return arg.value.find('\0') == std::string::npos ? 1 : 0;
+        if (arg.type == AstNode::Type::ExprBoolLiteral) return 1;
+        if (arg.type == AstNode::Type::ExprIntLiteral) {
+            std::string d;
+            return intLiteralDecimal(parseIntLiteralText(arg.value), d) ? 1 : 0;
+        }
+        if (!printPure(arg) || foreignText(arg) || exprIsEnumLike(arg, varMap, varIsEnum)) return 0;
+        const std::string t = inferExprNexaType(arg);
+        // Not a bool: it prints through fputs, and printing it through printf could bring
+        // printf into a program that had none (+184 bytes on Windows).
+        if (nexaIsFloatType(t) || t == "char" || nexaIsNumericIntType(t)) return 2;
+        return 0;
+    }
+
+    // printf's conversion for an integer of a known Nexa type, and the value cast to match it.
+    static void intPrintfConv(const std::string& ntype, const std::string& expr, std::string& fmt, std::string& arg) {
+        fmt = "%d";
+        arg = expr;
+        if (ntype == "unsigned int") {
+            fmt = "%u";
+        } else if (ntype == "unsigned short" || ntype == "unsigned char") {
+            fmt = "%u";
+            arg = "static_cast<unsigned int>(" + expr + ")";
+        } else if (ntype == "unsigned long" || ntype == "size_t") {
+            fmt = "%llu";
+            arg = "static_cast<unsigned long long>(" + expr + ")";
+        } else if (ntype == "long") {
+            fmt = "%lld";
+            arg = "static_cast<long long>(" + expr + ")";
+        } else if (ntype == "short") {
+            arg = "static_cast<int>(" + expr + ")";
+        }
+    }
+
+    // The arguments of io.print/println/eprint/eprintln. A run of two or more that printf can
+    // take together goes out in one call -- io.println("x: ", x, " y: ", y) is one printf, not
+    // four calls, each with its own lock on the stream: 1.1-1.7x faster and 20-70 bytes
+    // smaller a line. The rest print one at a time, in order, as before.
+    void emitIoPrintArgs(std::ostringstream& out, const std::string& indent, const std::vector<AstNode>& args,
+                         std::map<std::string, std::string>& varMap,
+                         std::map<std::string, bool>& varIsString,
+                         std::map<std::string, bool>& varIsFloat,
+                         std::map<std::string, bool>& varIsChar,
+                         std::map<std::string, bool>& varIsBool,
+                         const std::map<std::string, bool>& varIsEnum,
+                         bool newline, const std::string& stream) {
+        size_t i = 0;
+        while (i < args.size()) {
+            size_t j = i;
+            while (j < args.size() && printfPieceKind(args[j], varMap, varIsEnum) != 0) j++;
+            if (j - i < 2) {
+                emitIoPrintArg(out, indent, args[i], varMap, varIsString, varIsFloat, varIsChar, varIsBool, varIsEnum,
+                               newline && i + 1 == args.size(), stream);
+                i++;
+                continue;
+            }
+            // Text and conversions in order; neighbouring text joined before it is escaped,
+            // so a \x escape is never followed by a hex digit from the next piece.
+            std::vector<std::pair<bool, std::string>> parts;  // (conversion?, text or conversion)
+            std::vector<std::string> vals;
+            auto addText = [&](const std::string& t) {
+                if (!parts.empty() && !parts.back().first) parts.back().second += t;
+                else parts.push_back({false, t});
+            };
+            for (size_t k = i; k < j; k++) {
+                const AstNode& a = args[k];
+                if (a.type == AstNode::Type::ExprStringLiteral) { addText(a.value); continue; }
+                if (a.type == AstNode::Type::ExprBoolLiteral) { addText(a.value == "true" ? "true" : "false"); continue; }
+                if (a.type == AstNode::Type::ExprIntLiteral) {
+                    std::string d;
+                    intLiteralDecimal(parseIntLiteralText(a.value), d);
+                    addText(d);
+                    continue;
+                }
+                const std::string t = inferExprNexaType(a);
+                const std::string e = emitExpr(a, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool);
+                if (nexaIsFloatType(t)) {
+                    parts.push_back({true, "%g"});
+                    vals.push_back(e);
+                } else if (t == "char") {
+                    parts.push_back({true, "%c"});
+                    vals.push_back(e);
+                } else {
+                    std::string fmt, v;
+                    intPrintfConv(t, e, fmt, v);
+                    parts.push_back({true, fmt});
+                    vals.push_back(v);
+                }
+            }
+            const bool nl = newline && j == args.size();
+            // All text: through the function its first piece printed through before -- printf
+            // for a number, fputs otherwise, never puts -- so the program imports nothing new
+            // (one more import is ~80 bytes on Linux).
+            const bool viaPrintf = !vals.empty() || args[i].type == AstNode::Type::ExprIntLiteral;
+            std::string fmt;
+            for (const auto& pt : parts) {
+                if (pt.first) { fmt += pt.second; continue; }
+                std::string raw = pt.second;
+                if (viaPrintf) {
+                    std::string d;
+                    for (char c : raw) { d += c; if (c == '%') d += '%'; }
+                    raw = d;
+                }
+                fmt += escapeString(raw);
+            }
+            const bool so = stream == "stdout";
+            if (!viaPrintf) {
+                out << indent << "fputs(\"" << fmt << (nl ? "\\n" : "") << "\", " << stream << ");\n";
+            } else {
+                out << indent << (so ? std::string("printf(") : "fprintf(" + stream + ", ") << "\"" << fmt
+                    << (nl ? "\\n" : "") << "\"";
+                for (const std::string& v : vals) out << ", " << v;
+                out << ");\n";
+            }
+            i = j;
+        }
+    }
+
     void emitIoPrintArg(std::ostringstream& out, const std::string& indent, const AstNode& arg,
                         std::map<std::string, std::string>& varMap,
                         std::map<std::string, bool>& varIsString,
@@ -10289,22 +10455,11 @@ static std::string __nexa_show(const std::map<K, V>& m) {
     void emitIntegerPrintf(std::ostringstream& out, const std::string& indent,
                            const std::string& ntype, const std::string& expr, bool newline,
                            const std::string& stream = "stdout") const {
-        std::string fmt = "%d";
-        std::string arg = expr;
-        if (ntype == "unsigned int") {
-            fmt = "%u";
-        } else if (ntype == "unsigned short" || ntype == "unsigned char") {
-            fmt = "%u";
-            arg = "static_cast<unsigned int>(" + expr + ")";
-        } else if (ntype == "unsigned long" || ntype == "size_t") {
-            fmt = "%llu";
-            arg = "static_cast<unsigned long long>(" + expr + ")";
-        } else if (ntype == "long") {
-            fmt = "%lld";
-            arg = "static_cast<long long>(" + expr + ")";
-        } else if (ntype == "short") {
-            arg = "static_cast<int>(" + expr + ")";
-        }
+        // printf, not digits of our own: printf is in the C library the program already loads,
+        // and a helper of our own (~1.7x faster on Windows) made programs with fewer than about
+        // a dozen integer prints bigger -- on Linux by ~200 bytes once anything else used printf.
+        std::string fmt, arg;
+        intPrintfConv(ntype, expr, fmt, arg);
         out << indent << (stream == "stdout" ? std::string("printf(") : "fprintf(" + stream + ", ") << "\"" << fmt;
         if (newline) out << "\\n";
         out << "\", " << arg << ");\n";
@@ -11400,11 +11555,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 // println writes to stdout -- after stdout is flushed, so what the
                 // program printed before an error comes out before it.
                 out << indent << "fflush(stdout);\n";
-                for (size_t ai = 0; ai < child.children.size(); ++ai) {
-                    const bool nl = child.type == AstNode::Type::IoPrintln && ai + 1 == child.children.size();
-                    emitIoPrintArg(out, indent, child.children[ai], varMap, varIsString, varIsFloat, varIsChar,
-                                   varIsBool, varIsEnum, nl, "stderr");
-                }
+                emitIoPrintArgs(out, indent, child.children, varMap, varIsString, varIsFloat, varIsChar,
+                                varIsBool, varIsEnum, child.type == AstNode::Type::IoPrintln, "stderr");
             } else if ((child.type == AstNode::Type::IoPrintln || child.type == AstNode::Type::IoPrint) &&
                        printHoists(child)) {
                 out << indent << "{\n";
@@ -11471,10 +11623,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     << " }\n";
             } else if (child.type == AstNode::Type::IoPrintln) {
                 if (!child.children.empty()) {
-                    for (size_t ai = 0; ai < child.children.size(); ++ai) {
-                        bool nl = (ai + 1 == child.children.size());
-                        emitIoPrintArg(out, indent, child.children[ai], varMap, varIsString, varIsFloat, varIsChar, varIsBool, varIsEnum, nl);
-                    }
+                    emitIoPrintArgs(out, indent, child.children, varMap, varIsString, varIsFloat, varIsChar, varIsBool,
+                                    varIsEnum, true, "stdout");
                 } else if (child.isVarRef) {
                     std::string v = cppVarName(varMap, child.value);
                     AstNode vref{AstNode::Type::ExprVarRef, child.value, {}};
@@ -11505,9 +11655,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 }
             } else if (child.type == AstNode::Type::IoPrint) {
                 if (!child.children.empty()) {
-                    for (const AstNode& a : child.children) {
-                        emitIoPrintArg(out, indent, a, varMap, varIsString, varIsFloat, varIsChar, varIsBool, varIsEnum, false);
-                    }
+                    emitIoPrintArgs(out, indent, child.children, varMap, varIsString, varIsFloat, varIsChar, varIsBool,
+                                    varIsEnum, false, "stdout");
                 } else if (child.isVarRef) {
                     std::string v = cppVarName(varMap, child.value);
                     AstNode vref{AstNode::Type::ExprVarRef, child.value, {}};
