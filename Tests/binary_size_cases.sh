@@ -473,6 +473,8 @@ fi
 # std/ui's two fonts and std/gfx3d's SPIR-V are baked in DEFLATEd. Raw, they
 # were 94KB and 54KB of every ui and every 3D program: a button was 165KB on
 # Windows, one cube 141KB. Built here and not run, since both open a window.
+# The cube was 98KB until the Vulkan scene renderer gfx3d never called
+# (offscreen target, shadow map, eleven shaders) went: 61KB.
 size_guard() {
     name=$1; limit=$2; src=$3
     if "$NEXAC" "$src" -o "$WORK/$name$EXE" > "$WORK/$name.log" 2>&1; then
@@ -487,7 +489,7 @@ if [ "$WINDOWS" = 1 ]; then
     printf '#include <std/ui>\nfn main() {\n    if (ui.open("u", 200, 100) == 0) { return; }\n    while (!gfx.closed()) {\n        gfx.poll();\n        ui.background();\n        if (ui.button(10, 10, 80, 24, "OK")) { break; }\n        gfx.present();\n    }\n}\n' > "$WORK/ui_button.nxa"
     size_guard ui_button 114688 "$WORK/ui_button.nxa"
     printf '#include <std/gfx3d>\nfn main() {\n    if (gfx3d.open("c", 200, 100) != 1) { return; }\n    while (gfx3d.closed() != 1) {\n        gfx3d.poll();\n        gfx3d.clear(0, 0, 0);\n        gfx3d.cube(0.0, 0.0, 0.0, 1.0, 200, 80, 40);\n        gfx3d.present();\n    }\n}\n' > "$WORK/gfx3d_cube.nxa"
-    size_guard gfx3d_cube 110592 "$WORK/gfx3d_cube.nxa"
+    size_guard gfx3d_cube 73728 "$WORK/gfx3d_cube.nxa"
     # gfx.threads: the pool and its loops are ~7KB, and its one thread starter
     # keeps the slim entry (NexaC.cpp), which a CreateThread used to lose: 34KB.
     printf '#include <std/gfx>\nfn main() {\n    gfx.open("g", 320, 200, 1);\n    gfx.threads(1);\n    while (gfx.closed() != 1) {\n        gfx.poll();\n        gfx.clear(0, 0, 0);\n        gfx.fill_circle(160, 100, 80, 255, 255, 255);\n        gfx.present();\n    }\n}\n' > "$WORK/gfx_threads.nxa"

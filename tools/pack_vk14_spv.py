@@ -5,16 +5,17 @@
     python tools/pack_vk14_spv.py check          (unpack, repack, compare)
 
 Compile the GLSL in include/vk14 to .spv (glslc or glslangValidator, Vulkan
-1.4 target), name the files as below, and pack. Then rewrite the embed:
+1.4 target), name the files as below, and pack; for the swapchain's four,
+whose GLSL is not in the tree, unpack the current ones first. Then rewrite the embed:
 sh Tests/vk14_embed_cases.sh --write.
 
 What goes in: every shader with its debug instructions taken out (OpSource,
 OpName, OpMemberName, OpString, OpLine and the like -- nothing a driver reads),
-all seventeen end to end, the words split into four planes of bytes (every
+all six end to end, the words split into four planes of bytes (every
 lowest byte, then every second byte, ...), and that DEFLATEd. SPIR-V's high
 bytes are mostly zero and its opcodes repeat, so a plane at a time compresses
-much better than word by word: 54KB becomes about 12KB. That is written
-twice, as two whole streams: all seventeen (vktex brackets), and all but the
+much better than word by word: 6KB becomes about 2KB. That is written
+twice, as two whole streams: all six (vktex brackets), and all but the
 textured pair (novktex), so a program that loads no texture carries none of
 the pair; NexaC keeps one. Each is a single DEFLATE block, which lets the
 compiler drop the inflater's stored and fixed-code paths. (One stream cut at
@@ -32,13 +33,11 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INC = os.path.join(HERE, '..', 'include', 'nexa_vk14_spv.inc')
-# The order is the renderer's: the scene's first eleven are made in a loop;
-# then the swapchain's own two pipelines' four; last the textured pair, which
+# The order is the renderer's: the swapchain's own two pipelines' four
+# (shapes and the overlay); last the textured pair, which
 # a program that loads no texture leaves out (NexaC strips what the vktex
 # brackets hold), so the rest are a prefix.
-NAMES = ['kSpvMeshVs', 'kSpvMeshFs', 'kSpvDepthVs', 'kSpvMatVs', 'kSpvMatFs', 'kSpvSkyVs',
-         'kSpvSkyFs', 'kSpvPartVs', 'kSpvPartFs', 'kSpvBlitVs', 'kSpvBlitFs', 'kVs',
-         'kFs', 'kOvVs', 'kOvFs', 'kSpvTexVs', 'kSpvTexFs']
+NAMES = ['kVs', 'kFs', 'kOvVs', 'kOvFs', 'kSpvTexVs', 'kSpvTexFs']
 TEX = NAMES.index('kSpvTexVs')
 DEBUG_OPS = {2, 3, 4, 5, 6, 7, 8, 317, 330}  # SourceContinued, Source, SourceExtension,
                                              # Name, MemberName, String, Line, NoLine, ModuleProcessed
@@ -83,7 +82,7 @@ def pack(shaders):
         assert b[0] & 7 == 5, 'not one final dynamic block'
     enum = ',\n    '.join(', '.join(NAMES[i:i + 6]) for i in range(0, len(NAMES), 6))
     ats = ',\n    '.join(', '.join(str(a) for a in at[i:i + 10]) for i in range(0, len(at), 10))
-    text = '''// The renderer's seventeen shaders, compiled from include/vk14 and packed by
+    text = '''// The renderer's six shaders, compiled from include/vk14 and packed by
 // tools/pack_vk14_spv.py: debug names out, the words split into byte planes,
 // DEFLATEd. %d words of SPIR-V in %d bytes; a program that loads no
 // texture has the stream without the textured pair instead, %d bytes. Edit

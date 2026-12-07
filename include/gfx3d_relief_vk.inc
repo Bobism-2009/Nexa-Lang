@@ -173,7 +173,7 @@ inline void __nexa_vk_rl_draw(const float* v, int nvert, const unsigned char* rg
     Dev& d = dev();
     Gpu& g = gpu();
     __nexa_VkRl& r = __nexa_vk_rl();
-    if (g.on || !d.framing || !v || nvert <= 0 || !rgba || !pc) return;
+    if (!d.framing || !v || nvert <= 0 || !rgba || !pc) return;
     if (!__nexa_vk_rl_ensure(d) || __nexa_vk_rl_count() >= (int)r.sets.size()) return;
     close_pass(d);
     uint64_t tv = __nexa_vk_rl_tex(d, rgba, w, h);

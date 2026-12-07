@@ -748,6 +748,11 @@ look_case "no glint" '    gfx3d.lamp(0, 1, 0, 4);' '__nexa_g3_lamp_on' '__nexa_g
 # a program that loads no texture carries none, one that does carries no bracket.
 look_case "vk textures" '    let t = gfx3d.texture("a.png");
     gfx3d.use(t);' 'upload_rgba draw_tex( CmdBlitImage g.pipeTex' 'nexa:vktex|nexa:novktex'
+# gfx3d draws on the swapchain; the offscreen scene renderer it never called
+# (its 4096-square shadow map, mesh, material, sky and particle pipelines, a
+# 32MB kept-vertex buffer and eleven shaders) is gone, textures or not.
+look_case "vk no scene renderer" '    let t = gfx3d.texture("a.png");
+    gfx3d.use(t);' 'draw_tex(' 'scene_begin|mesh_draw_buf|mesh_draw_kept|ensure_shadow|ensure_target|pipeMesh|kSpvMeshVs|vert_keep|CmdResolveImage|d\.sbuf'
 look_case "vk no textures" '    gfx3d.lamp(0, 1, 0, 4);' '__nexa_g3_lamp_on' 'upload_rgba|draw_tex\(|CmdBlitImage|g\.pipeTex|custom_tex_pipes|nexa:vktex|nexa:novktex'
 # A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
 # none of it, gfx3d.use(t, size) carries the scaling and the call.

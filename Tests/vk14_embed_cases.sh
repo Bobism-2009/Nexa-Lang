@@ -9,7 +9,7 @@
 # Nothing in the NexaC build includes the headers, so nothing makes the two
 # agree: an edit to one is simply absent from the other, and the compiler
 # cannot say so, because a raw string is not code to it. That has already
-# happened once -- include/vk14/mesh.vert carried a debug probe the embedded
+# happened once -- include/vk14/mesh.vert (since removed) carried a debug probe the embedded
 # SPIR-V never had.
 #
 # The embed is exactly the header with its two #includes expanded in place, so

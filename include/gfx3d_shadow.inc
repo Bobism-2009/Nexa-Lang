@@ -309,8 +309,8 @@ inline void gfx3dApplyShadow(std::string& s) {
     put("    if (d.device && d.DeviceWaitIdle) d.DeviceWaitIdle(d.device);\n    scene_down(d);\n",
         "    if (d.device && d.DeviceWaitIdle) d.DeviceWaitIdle(d.device);\n"
         "    __nexa_vk_shadow_down(d);\n    scene_down(d);\n");
-    put("inline void shadow_end() { detail::shadow_end(); }\n",
-        "inline void shadow_end() { detail::shadow_end(); }\n"
+    put("inline void set_vsync(int on) { detail::set_vsync(on); }\n",
+        "inline void set_vsync(int on) { detail::set_vsync(on); }\n"
         "inline int shadow_hold_end() { return detail::__nexa_vk_shadow_hold_end(); }\n");
 
     std::string vk = R"NEXA_SH(

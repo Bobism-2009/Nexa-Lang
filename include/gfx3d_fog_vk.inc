@@ -128,8 +128,8 @@ inline void __nexa_vk_fog_pass(Dev& d) {
     // ahead of that line, by the line before it.
     put("    scene_down(d);\n    d.framing = 0;\n    destroy_swapchain(d);\n",
         "    scene_down(d);\n    __nexa_vk_fog_down(d);\n    d.framing = 0;\n    destroy_swapchain(d);\n");
-    put("    else if (scene_simple_open()) d.CmdEndRenderPass(d.cmd);\n    scene_note_done();\n",
-        "    else if (scene_simple_open()) d.CmdEndRenderPass(d.cmd);\n"
+    put("    if (scene_simple_open()) d.CmdEndRenderPass(d.cmd);\n    scene_note_done();\n",
+        "    if (scene_simple_open()) d.CmdEndRenderPass(d.cmd);\n"
         "    __nexa_vk_fog_pass(d);\n    scene_note_done();\n");
     put("inline void present(const void* bgra, int bw, int bh) { detail::present(bgra, bw, bh); }\n",
         "inline void present(const void* bgra, int bw, int bh) { detail::present(bgra, bw, bh); }\n"

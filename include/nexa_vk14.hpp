@@ -71,9 +71,6 @@ struct Dev {
     uint64_t vbuf = 0, vmem = 0;
     void* vmap = nullptr;
     uint64_t vcap = 0, vused = 0;
-    uint64_t sbuf = 0, smem = 0;
-    void* smap = nullptr;
-    uint64_t scap = 0, sused = 0;
     uint64_t fence = 0, semImg = 0, semDraw = 0;
     uint64_t depthImg = 0, depthMem = 0, depthView = 0;
     uint32_t depthFmt = 0;
@@ -165,7 +162,6 @@ struct Dev {
     NEXA_VK_FN(CmdPipelineBarrier, void(__stdcall*)(void*, uint32_t, uint32_t, uint32_t, uint32_t, const void*, uint32_t, const void*, uint32_t, const void*))
     NEXA_VK_FN(CmdCopyBufferToImage, void(__stdcall*)(void*, uint64_t, uint64_t, uint32_t, uint32_t, const void*))
     NEXA_VK_FN(CmdCopyImageToBuffer, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, const void*))
-    NEXA_VK_FN(CmdResolveImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*))
 // [nexa:vktex-begin]
     NEXA_VK_FN(CmdBlitImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*, uint32_t))
 // [nexa:vktex-end]
@@ -633,10 +629,6 @@ inline void shutdown() {
     if (d.ovMap && d.UnmapMemory) d.UnmapMemory(d.device, d.ovStageMem);
     if (d.ovStage && d.DestroyBuffer) d.DestroyBuffer(d.device, d.ovStage, nullptr);
     if (d.ovStageMem && d.FreeMemory) d.FreeMemory(d.device, d.ovStageMem, nullptr);
-    if (d.smap && d.UnmapMemory) d.UnmapMemory(d.device, d.smem);
-    if (d.sbuf && d.DestroyBuffer) d.DestroyBuffer(d.device, d.sbuf, nullptr);
-    if (d.smem && d.FreeMemory) d.FreeMemory(d.device, d.smem, nullptr);
-    d.smap = nullptr; d.sbuf = d.smem = 0; d.scap = d.sused = 0;
     if (d.vmap && d.UnmapMemory) d.UnmapMemory(d.device, d.vmem);
     if (d.vbuf && d.DestroyBuffer) d.DestroyBuffer(d.device, d.vbuf, nullptr);
     if (d.vmem && d.FreeMemory) d.FreeMemory(d.device, d.vmem, nullptr);
@@ -811,7 +803,6 @@ inline int open(void* hwnd, int vsyncOn) {
     NEXA_LOAD(CmdPipelineBarrier, "vkCmdPipelineBarrier")
     NEXA_LOAD(CmdCopyBufferToImage, "vkCmdCopyBufferToImage")
     NEXA_LOAD(CmdCopyImageToBuffer, "vkCmdCopyImageToBuffer")
-    NEXA_LOAD(CmdResolveImage, "vkCmdResolveImage")
 // [nexa:vktex-begin]
     NEXA_LOAD(CmdBlitImage, "vkCmdBlitImage")
 // [nexa:vktex-end]
@@ -904,11 +895,6 @@ inline int open(void* hwnd, int vsyncOn) {
 
     if (!buffer_alloc(d, 16ull * 1024ull * 1024ull, 0x80, &d.vbuf, &d.vmem, &d.vmap)) { fail("vertex buffer"); shutdown(); return 0; }
     d.vcap = 16ull * 1024ull * 1024ull;
-    d.scap = 32ull << 20;
-    if (!buffer_alloc(d, d.scap, 0x80, &d.sbuf, &d.smem, &d.smap)) {
-        d.sbuf = 0; d.smem = 0; d.smap = nullptr; d.scap = 0;
-    }
-    d.sused = 0;
     float quad[24] = {
         -1, 1, 0, 0,  1, 1, 1, 0,  1, -1, 1, 1,
         -1, 1, 0, 0,  1, -1, 1, 1,  -1, -1, 0, 1
@@ -1125,8 +1111,7 @@ inline void present(const void* bgra, int bw, int bh) {
     if (!d.framing) return;
     if (!bgra && d.pendOv) { bgra = d.pendOv; bw = d.pendW; bh = d.pendH; }
     d.pendOv = nullptr;
-    if (scene_on()) scene_finish(d);
-    else if (scene_simple_open()) d.CmdEndRenderPass(d.cmd);
+    if (scene_simple_open()) d.CmdEndRenderPass(d.cmd);
     scene_note_done();
     if (bgra && bw > 0 && bh > 0) draw_overlay(d, bgra, bw, bh);
     if (d.wantRead) record_read(d);
@@ -1154,8 +1139,6 @@ inline void set_vsync(int on) {
 
 } // namespace detail
 
-using Pix = detail::Pix;
-
 inline int open(void* hwnd, int vsyncOn) { return detail::open(hwnd, vsyncOn); }
 inline void shutdown() { detail::shutdown(); }
 inline int alive() { return detail::alive(); }
@@ -1182,39 +1165,6 @@ inline int custom_set(int slot, float v) { return detail::custom_set(slot, v); }
 // [nexa:vkshader-end]
 inline void present(const void* bgra, int bw, int bh) { detail::present(bgra, bw, bh); }
 inline void set_vsync(int on) { detail::set_vsync(on); }
-inline int scene_ok() { return detail::scene_ok(); }
-inline int scene_begin(int ww, int wh, int rw, int rh, int samples, float r, float g, float b) {
-    return detail::scene_begin(ww, wh, rw, rh, samples, r, g, b);
-}
-inline void scene_uniforms(const void* bytes, int n) { detail::scene_uniforms(bytes, n); }
-inline int shadow_begin() { return detail::shadow_begin(); }
-inline void shadow_draw(const float* xyz, int nvert, const float* mvp) { detail::shadow_draw(xyz, nvert, mvp); }
-inline void shadow_draw_kept(uint64_t off, int nvert, const float* mvp) { detail::shadow_draw_kept(off, nvert, mvp); }
-inline void shadow_end() { detail::shadow_end(); }
-inline void mesh_draw(const float* xyz, int nvert, const void* draw, int kind) { detail::mesh_draw(xyz, nvert, draw, kind); }
-inline void mesh_draw_kept(uint64_t off, int nvert, const void* draw, int kind) { detail::mesh_draw_kept(off, nvert, draw, kind); }
-// [nexa:vktex-begin]
-inline void mat_draw(const float* xyz, int nvert, const void* draw, int blend, const detail::Pix maps[5]) {
-    detail::mat_draw(xyz, nvert, draw, blend, maps);
-}
-inline void mat_draw_kept(uint64_t off, int nvert, const void* draw, int blend, const detail::Pix maps[5]) {
-    detail::mat_draw_kept(off, nvert, draw, blend, maps);
-}
-inline void sky_draw(const float* xyz, int nvert, const void* pc, const detail::Pix faces[6]) {
-    detail::sky_draw(xyz, nvert, pc, faces);
-}
-inline void sky_draw_kept(uint64_t off, int nvert, const void* pc, const detail::Pix faces[6]) {
-    detail::sky_draw_kept(off, nvert, pc, faces);
-}
-// [nexa:vktex-end]
-inline uint64_t vert_keep(const void* data, uint64_t bytes) { return detail::vert_keep(data, bytes); }
-inline int epoch() { return detail::keep_epoch(); }
-// [nexa:vktex-begin]
-inline void part_draw(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, const void* cam) {
-    detail::part_draw(xyz, nvert, rgba, w, h, cam);
-}
-// [nexa:vktex-end]
-inline void depth_range(float a, float b) { detail::depth_range(a, b); }
 // [nexa:vktex-begin]
 inline void draw_tex(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, int cutout, int twoSided, const float* mvp) {
     detail::draw_tex(xyz, nvert, rgba, w, h, cutout, twoSided, mvp);
