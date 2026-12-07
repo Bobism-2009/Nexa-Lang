@@ -21,10 +21,12 @@ inline void gfx3dApplyReliefVk(std::string& s) {
 
     std::string vk = gfx3dReliefSpv() + R"NEXA_RLVK(
 struct __nexa_VkRl {
-    uint64_t vs = 0, fs = 0, setLay = 0, lay = 0, pool = 0, samp = 0;
+    uint64_t vs = 0, fs = 0, setLay = 0, lay = 0, samp = 0;
     uint64_t pipe[2] = {};
     uint64_t forPass = 0;
-    std::vector<uint64_t> sets;
+    // A set a draw, used again each frame; another pool of 256 when a frame
+    // draws more than there are.
+    std::vector<uint64_t> sets, pools;
     std::vector<Img> imgs;
     int failed = 0;
 };
@@ -36,11 +38,21 @@ inline void __nexa_vk_rl_down(Dev& d) {
     if (r.vs && d.DestroyShaderModule) d.DestroyShaderModule(d.device, r.vs, nullptr);
     if (r.fs && d.DestroyShaderModule) d.DestroyShaderModule(d.device, r.fs, nullptr);
     if (r.samp && d.DestroySampler) d.DestroySampler(d.device, r.samp, nullptr);
-    if (r.pool && d.DestroyDescriptorPool) d.DestroyDescriptorPool(d.device, r.pool, nullptr);
+    for (uint64_t p : r.pools) if (p && d.DestroyDescriptorPool) d.DestroyDescriptorPool(d.device, p, nullptr);
     if (r.setLay && d.DestroyDescriptorSetLayout) d.DestroyDescriptorSetLayout(d.device, r.setLay, nullptr);
     if (r.lay && d.DestroyPipelineLayout) d.DestroyPipelineLayout(d.device, r.lay, nullptr);
     for (Img& im : r.imgs) free_img(d, im);
     r = __nexa_VkRl{};
+}
+
+inline int __nexa_vk_rl_more(Dev& d) {
+    __nexa_VkRl& r = __nexa_vk_rl();
+    return sets_more(d, r.setLay, 256, 3, r.pools, r.sets);
+}
+
+inline const Img* __nexa_vk_rl_find(const unsigned char* px, int w, int h) {
+    for (const Img& im : __nexa_vk_rl().imgs) if (im.key == px && im.keyW == w && im.keyH == h) return &im;
+    return nullptr;
 }
 
 inline int __nexa_vk_rl_ensure(Dev& d) {
@@ -58,15 +70,7 @@ inline int __nexa_vk_rl_ensure(Dev& d) {
             !shader_mod(d, w.data() + __nexa_rl_spv_vs, n - __nexa_rl_spv_vs, &r.fs)) { __nexa_vk_rl_down(d); r.failed = 1; return 0; }
         uint32_t binds[9] = { 0, 1, 0x10, 1, 1, 0x10, 2, 1, 0x10 };
         if (!layout_of(d, binds, 3, 1 | 0x10, 0, 192, 0, 0, 0, 0, &r.setLay, &r.lay)) { __nexa_vk_rl_down(d); r.failed = 1; return 0; }
-        struct PS { uint32_t type, count; } ps{ 1, 3 * 256 };
-        struct DP { uint32_t sType; const void* pNext; uint32_t flags; uint32_t maxSets; uint32_t n; const PS* p; } dp{};
-        dp.sType = 33; dp.maxSets = 256; dp.n = 1; dp.p = &ps;
-        if (d.CreateDescriptorPool(d.device, &dp, nullptr, &r.pool) != 0) { __nexa_vk_rl_down(d); r.failed = 1; return 0; }
-        std::vector<uint64_t> layouts(256, r.setLay);
-        r.sets.assign(256, 0);
-        struct DA { uint32_t sType; const void* pNext; uint64_t pool; uint32_t count; const uint64_t* layouts; } da{};
-        da.sType = 34; da.pool = r.pool; da.count = 256; da.layouts = layouts.data();
-        if (d.AllocateDescriptorSets(d.device, &da, r.sets.data()) != 0) { __nexa_vk_rl_down(d); r.failed = 1; return 0; }
+        if (!__nexa_vk_rl_more(d)) { __nexa_vk_rl_down(d); r.failed = 1; return 0; }
         // Linear between texels and between mip levels, repeating.
         struct Samp { uint32_t sType; const void* pNext; uint32_t flags; uint32_t mag, minf, mip, u, v, w; float bias; uint32_t anisoEn; float maxAniso; uint32_t cmpEn, cmp; float minLod, maxLod; uint32_t border, unnorm; } sp{};
         sp.sType = 31; sp.mag = 1; sp.minf = 1; sp.mip = 1; sp.maxLod = 16.0f;
@@ -92,8 +96,7 @@ inline uint64_t __nexa_vk_rl_tex(Dev& d, const unsigned char* px, int w, int h) 
     __nexa_VkRl& r = __nexa_vk_rl();
     Gpu& g = gpu();
     if (!px || w < 1 || h < 1) return g.white.view;
-    for (const Img& im : r.imgs) if (im.key == px && im.keyW == w && im.keyH == h) return im.view;
-    if (r.imgs.size() >= 64) return g.white.view;
+    if (const Img* have = __nexa_vk_rl_find(px, w, h)) return have->view;
     uint32_t levels = 1;
     while ((w >> levels) > 0 || (h >> levels) > 0) levels++;
     struct Info {
@@ -174,8 +177,13 @@ inline void __nexa_vk_rl_draw(const float* v, int nvert, const unsigned char* rg
     Gpu& g = gpu();
     __nexa_VkRl& r = __nexa_vk_rl();
     if (!d.framing || !v || nvert <= 0 || !rgba || !pc) return;
-    if (!__nexa_vk_rl_ensure(d) || __nexa_vk_rl_count() >= (int)r.sets.size()) return;
-    close_pass(d);
+    if (!__nexa_vk_rl_ensure(d)) return;
+    if (__nexa_vk_rl_count() >= (int)r.sets.size() && !__nexa_vk_rl_more(d)) return;
+    // As draw_tex: the open pass is kept unless an image has to go up first.
+    if (!g.whiteReady || !__nexa_vk_rl_find(rgba, w, h) || (hpx && !__nexa_vk_rl_find(hpx, hw, hh))) {
+        close_pass(d);
+        white_fill(d);
+    }
     uint64_t tv = __nexa_vk_rl_tex(d, rgba, w, h);
     uint64_t hv = hpx ? __nexa_vk_rl_tex(d, hpx, hw, hh) : g.white.view;
     __nexa_VkSh& sh = __nexa_vk_sh();
@@ -184,11 +192,13 @@ inline void __nexa_vk_rl_draw(const float* v, int nvert, const unsigned char* rg
     write_img(d, set, 0, r.samp, tv);
     write_img(d, set, 1, r.samp, hv);
     write_img(d, set, 2, shadow ? sh.samp : g.sampNear, shadow ? sh.img.view : g.white.view);
-    if (g.passSwapL && d.imageIndex < g.fbSwapL.size() && g.fbSwapL[d.imageIndex]) {
-        begin_pass(d, g.passSwapL, g.fbSwapL[d.imageIndex], (uint32_t)d.swapW, (uint32_t)d.swapH, 2, 0, 0, 0);
-        set_viewport(d);
-        g.simpleOpen = 1;
-    } else return;
+    if (!g.simpleOpen) {
+        if (g.passSwapL && d.imageIndex < g.fbSwapL.size() && g.fbSwapL[d.imageIndex]) {
+            begin_pass(d, g.passSwapL, g.fbSwapL[d.imageIndex], (uint32_t)d.swapW, (uint32_t)d.swapH, 2, 0, 0, 0);
+            set_viewport(d);
+            g.simpleOpen = 1;
+        } else return;
+    }
     uint64_t off = vert_upload(d, v, (uint64_t)nvert * 44ull);
     if (off == ~0ull) return;
     float block[48];
@@ -216,17 +226,19 @@ inline void __nexa_vk_rl_draw(const float* v, int nvert, const unsigned char* rg
         "    }\n");
     put("    __nexa_vk_shadow_down(d);\n",
         "    __nexa_vk_rl_down(d);\n    __nexa_vk_shadow_down(d);\n");
-    // Its sets are a frame's worth, given back where draw_tex's are.
+    // Its sets are used again from the first each frame, where the staging
+    // buffer is.
     put("inline int make_image(Dev& d, Img& im,",
         "inline int& __nexa_vk_rl_count() { static int n = 0; return n; }\n"
         "inline int& __nexa_vk_rl_aniso() { static int on = 0; return on; }\n\n"
         "inline int make_image(Dev& d, Img& im,");
     {
-        const std::string from = "g.texN = 0;";
+        const std::string from = "g.stage.used = 0;";
         size_t at = 0;
         while ((at = s.find(from, at)) != std::string::npos) {
-            s.replace(at, from.size(), "g.texN = 0; __nexa_vk_rl_count() = 0;");
-            at += 37;
+            const std::string to = "g.stage.used = 0; __nexa_vk_rl_count() = 0;";
+            s.replace(at, from.size(), to);
+            at += to.size();
         }
     }
     put("inline int shadow_hold_end() { return detail::__nexa_vk_shadow_hold_end(); }\n",

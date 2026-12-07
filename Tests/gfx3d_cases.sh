@@ -754,6 +754,14 @@ look_case "vk textures" '    let t = gfx3d.texture("a.png");
 look_case "vk no scene renderer" '    let t = gfx3d.texture("a.png");
     gfx3d.use(t);' 'draw_tex(' 'scene_begin|mesh_draw_buf|mesh_draw_kept|ensure_shadow|ensure_target|pipeMesh|kSpvMeshVs|vert_keep|CmdResolveImage|d\.sbuf'
 look_case "vk no textures" '    gfx3d.lamp(0, 1, 0, 4);' '__nexa_g3_lamp_on' 'upload_rgba|draw_tex\(|CmdBlitImage|g\.pipeTex|custom_tex_pipes|nexa:vktex|nexa:novktex'
+# On Vulkan a texture has a set of its own, from pools added as they fill, and
+# relief's per-draw sets grow the same way: no count of textured draws a frame
+# or of textures past which shapes are dropped or drawn white. The stand-in
+# white image is filled before anything samples it.
+look_case "vk texture sets grow" '    let t = gfx3d.texture("a.png");
+    gfx3d.use(t);' 'tex_set( sets_more( white_fill( tex_find(' '>= \(int\)g\.texSets|size\(\) >= 256|g\.texN'
+look_case "vk relief sets grow" '    let h = gfx3d.texture("h.png");
+    gfx3d.relief(h, 0.05);' '__nexa_vk_rl_more( __nexa_vk_rl_find( white_fill(' 'imgs\.size\(\) >= 64|\|\| __nexa_vk_rl_count'
 # A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
 # none of it, gfx3d.use(t, size) carries the scaling and the call.
 look_case "use plain" '    let t = gfx3d.texture("a.png");

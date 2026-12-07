@@ -23,9 +23,9 @@ struct Stage {
 struct Gpu {
     int booted = 0, simpleOpen = 0;
 // [nexa:vktex-begin]
-    int texN = 0;
+    int whiteReady = 0;
     uint64_t sh[2] = {};
-    uint64_t layoutTex = 0, slTex = 0, pool = 0;
+    uint64_t layoutTex = 0, slTex = 0, whiteSet = 0;
     uint64_t sampNear = 0, sampRep = 0;
     uint64_t pipeTex[2] = {};
 // [nexa:vkshader-begin]
@@ -36,7 +36,9 @@ struct Gpu {
     uint64_t pipeCustomTex[2] = {};
 // [nexa:vkshader-end]
     uint64_t passSwapL = 0;
-    std::vector<uint64_t> fbSwapL, texSets;
+    // texSets[i] is textures[i]'s set, written once; pools of 64 are added as
+    // textures come.
+    std::vector<uint64_t> fbSwapL, texSets, pools, spare;
     Img white;
     Stage stage;
     std::vector<Stage> extra;
@@ -223,11 +225,85 @@ inline int stage_bytes(Dev& d, const void* src, uint64_t n, uint64_t* buf, uint6
     return 1;
 }
 
+// n more sets of layout lay, each of per images, from a pool of their own:
+// a set is never lost for want of room, only made later.
+inline int sets_more(Dev& d, uint64_t lay, uint32_t n, uint32_t per, std::vector<uint64_t>& pools, std::vector<uint64_t>& out) {
+    struct PS { uint32_t type, count; } ps{ 1, n * per };
+    struct DP { uint32_t sType; const void* pNext; uint32_t flags; uint32_t maxSets; uint32_t n; const PS* p; } dp{};
+    dp.sType = 33; dp.maxSets = n; dp.n = 1; dp.p = &ps;
+    uint64_t pool = 0;
+    if (d.CreateDescriptorPool(d.device, &dp, nullptr, &pool) != 0 || !pool) return 0;
+    pools.resize(pools.size() + 1);
+    pools.back() = pool;
+    std::vector<uint64_t> lays(n, lay);
+    const size_t at = out.size();
+    out.resize(at + n);
+    struct DA { uint32_t sType; const void* pNext; uint64_t pool; uint32_t count; const uint64_t* layouts; } da{};
+    da.sType = 34; da.pool = pool; da.count = n; da.layouts = lays.data();
+    if (d.AllocateDescriptorSets(d.device, &da, out.data() + at) != 0) { out.resize(at); return 0; }
+    return 1;
+}
+
+// A set naming one image and the repeating sampler. It never changes, so a
+// texture has one for good and a draw only binds it.
+inline uint64_t tex_set(Dev& d, uint64_t view) {
+    Gpu& g = gpu();
+    if (g.spare.empty() && !sets_more(d, g.slTex, 64, 1, g.pools, g.spare)) return 0;
+    uint64_t set = g.spare.back();
+    g.spare.pop_back();
+    write_img(d, set, 0, g.sampRep, view);
+    return set;
+}
+
+// RGBA pixels into level 0 of image, each level below blitted from the one
+// above it, and the image left ready to sample.
+inline int copy_in(Dev& d, uint64_t image, const void* src, int w, int h, uint32_t mips) {
+    uint64_t buf = 0, off = 0;
+    if (!stage_bytes(d, src, (uint64_t)w * h * 4, &buf, &off)) return 0;
+    barrier(d, image, 1, 1, 0x1000, 0, 0x1000, 0, 7, 0, mips);
+    struct Subr { uint32_t aspect, mip, layer, count; };
+    struct Copy { uint64_t off; uint32_t row, height; Subr sub; int32_t x, y, z; uint32_t w, h, dep; } copy{};
+    copy.off = off; copy.sub = { 1, 0, 0, 1 }; copy.w = (uint32_t)w; copy.h = (uint32_t)h; copy.dep = 1;
+    d.CmdCopyBufferToImage(d.cmd, buf, image, 7, 1, &copy);
+    struct Off3 { int32_t x, y, z; };
+    struct Blit { Subr src; Off3 s0, s1; Subr dst; Off3 d0, d1; };
+    int32_t mw = w, mh = h;
+    for (uint32_t i = 1; i < mips; ++i) {
+        barrier(d, image, 1, 0x1000, 0x1000, 0x1000, 0x800, 7, 6, i - 1, 1);
+        Blit b{};
+        b.src = { 1, i - 1, 0, 1 }; b.s1 = { mw, mh, 1 };
+        mw = mw > 1 ? mw / 2 : 1; mh = mh > 1 ? mh / 2 : 1;
+        b.dst = { 1, i, 0, 1 }; b.d1 = { mw, mh, 1 };
+        d.CmdBlitImage(d.cmd, image, 6, image, 7, 1, &b, 1);
+    }
+    if (mips > 1) barrier(d, image, 1, 0x1000, 0x80, 0x800, 0x20, 6, 5, 0, mips - 1);
+    barrier(d, image, 1, 0x1000, 0x80, 0x1000, 0x20, 7, 5, mips - 1, 1);
+    return 1;
+}
+
+// The stand-in image, one white texel: what a shape whose texture could not
+// be made wears, and relief's height and shadow when it has none. Filled on
+// the first upload, which is recorded outside a pass as this has to be.
+inline void white_fill(Dev& d) {
+    Gpu& g = gpu();
+    static const unsigned char px[4] = { 255, 255, 255, 255 };
+    if (!g.whiteReady && g.white.image && copy_in(d, g.white.image, px, 1, 1, 1)) g.whiteReady = 1;
+}
+
+inline int tex_find(const void* key, int w, int h) {
+    const std::vector<Img>& t = gpu().textures;
+    for (size_t i = 0; i < t.size(); ++i)
+        if (t[i].key == key && t[i].keyW == w && t[i].keyH == h && t[i].view) return (int)i;
+    return -1;
+}
+
+// Uploads a texture not yet up (recorded outside a pass) and makes its set.
 inline uint64_t upload_rgba(Dev& d, const void* key, const unsigned char* px, int w, int h, int comp) {
     Gpu& g = gpu();
+    white_fill(d);
     if (!px || w < 1 || h < 1) return g.white.view;
-    for (const Img& im : g.textures) if (im.key == key && im.keyW == w && im.keyH == h && im.view) return im.view;
-    if ((int)g.textures.size() >= 256) return g.white.view;
+    const int have = tex_find(key, w, h);
+    if (have >= 0) return g.textures[(size_t)have].view;
     std::vector<unsigned char> rgba;
     const unsigned char* src = px;
     if (comp == 3) {
@@ -247,29 +323,12 @@ inline uint64_t upload_rgba(Dev& d, const void* key, const unsigned char* px, in
     if (d.CmdBlitImage) while (((uint32_t)(w > h ? w : h) >> mips) > 0) ++mips;
     Img im;
     if (!make_image(d, im, 37, (uint32_t)w, (uint32_t)h, 1, 0x1 | 0x2 | 0x4, 1, mips)) return g.white.view;
-    uint64_t buf = 0, off = 0;
-    if (!stage_bytes(d, src, (uint64_t)w * h * 4, &buf, &off)) { free_img(d, im); return g.white.view; }
-    barrier(d, im.image, 1, 1, 0x1000, 0, 0x1000, 0, 7, 0, mips);
-    struct Subr { uint32_t aspect, mip, layer, count; };
-    struct Copy { uint64_t off; uint32_t row, height; Subr sub; int32_t x, y, z; uint32_t w, h, dep; } copy{};
-    copy.off = off; copy.sub = { 1, 0, 0, 1 }; copy.w = (uint32_t)w; copy.h = (uint32_t)h; copy.dep = 1;
-    d.CmdCopyBufferToImage(d.cmd, buf, im.image, 7, 1, &copy);
-    struct Off3 { int32_t x, y, z; };
-    struct Blit { Subr src; Off3 s0, s1; Subr dst; Off3 d0, d1; };
-    int32_t mw = w, mh = h;
-    for (uint32_t i = 1; i < mips; ++i) {
-        barrier(d, im.image, 1, 0x1000, 0x1000, 0x1000, 0x800, 7, 6, i - 1, 1);
-        Blit b{};
-        b.src = { 1, i - 1, 0, 1 }; b.s1 = { mw, mh, 1 };
-        mw = mw > 1 ? mw / 2 : 1; mh = mh > 1 ? mh / 2 : 1;
-        b.dst = { 1, i, 0, 1 }; b.d1 = { mw, mh, 1 };
-        d.CmdBlitImage(d.cmd, im.image, 6, im.image, 7, 1, &b, 1);
-    }
-    if (mips > 1) barrier(d, im.image, 1, 0x1000, 0x80, 0x800, 0x20, 6, 5, 0, mips - 1);
-    barrier(d, im.image, 1, 0x1000, 0x80, 0x1000, 0x20, 7, 5, mips - 1, 1);
+    if (!copy_in(d, im.image, src, w, h, mips)) { free_img(d, im); return g.white.view; }
     im.key = key; im.keyW = w; im.keyH = h;
-    uint64_t view = im.view;
+    const uint64_t view = im.view, set = tex_set(d, view);
     g.textures.push_back(im);
+    g.texSets.resize(g.texSets.size() + 1);
+    g.texSets.back() = set;
     return view;
 }
 
@@ -367,7 +426,7 @@ inline void scene_down(Dev& d) {
         for (Img& im : g.textures) free_img(d, im);
         free_stage(d, g.stage);
         for (Stage& s : g.extra) free_stage(d, s);
-        if (g.pool && d.DestroyDescriptorPool) d.DestroyDescriptorPool(d.device, g.pool, nullptr);
+        for (uint64_t p : g.pools) if (p && d.DestroyDescriptorPool) d.DestroyDescriptorPool(d.device, p, nullptr);
         if (g.slTex && d.DestroyDescriptorSetLayout) d.DestroyDescriptorSetLayout(d.device, g.slTex, nullptr);
         if (g.layoutTex && d.DestroyPipelineLayout) d.DestroyPipelineLayout(d.device, g.layoutTex, nullptr);
         for (uint64_t sh : g.sh) if (sh && d.DestroyShaderModule) d.DestroyShaderModule(d.device, sh, nullptr);
@@ -376,7 +435,8 @@ inline void scene_down(Dev& d) {
     }
 // [nexa:vktex-end]
     (void)d;
-    g = Gpu{};
+    g.~Gpu();
+    new (&g) Gpu();
 }
 
 inline int scene_boot(Dev& d) {
@@ -405,17 +465,9 @@ inline int scene_boot(Dev& d) {
 // [nexa:novkshader-begin]
     if (!layout_of(d, oneB, 1, 1, 0, 64, 1, 0x10, 64, 4, &g.slTex, &g.layoutTex)) { fail("tex layout"); scene_down(d); return 0; }
 // [nexa:novkshader-end]
-    // A frame's textured draws, a set each.
-    struct PS { uint32_t type, count; } ps{ 1, 128 };
-    struct DP { uint32_t sType; const void* pNext; uint32_t flags; uint32_t maxSets; uint32_t n; const PS* p; } dp{};
-    dp.sType = 33; dp.maxSets = 128; dp.n = 1; dp.p = &ps;
-    if (d.CreateDescriptorPool(d.device, &dp, nullptr, &g.pool) != 0) { fail("scene pool"); scene_down(d); return 0; }
-    std::vector<uint64_t> layouts(128, g.slTex);
-    g.texSets.assign(128, 0);
-    struct DA { uint32_t sType; const void* pNext; uint64_t pool; uint32_t count; const uint64_t* layouts; } da{};
-    da.sType = 34; da.pool = g.pool; da.count = 128; da.layouts = layouts.data();
-    if (d.AllocateDescriptorSets(d.device, &da, g.texSets.data()) != 0) { fail("tex sets"); scene_down(d); return 0; }
     if (!make_image(d, g.white, 37, 1, 1, 1, 0x2 | 0x4, 1)) { fail("white"); scene_down(d); return 0; }
+    g.whiteSet = tex_set(d, g.white.view);
+    if (!g.whiteSet) { fail("tex sets"); scene_down(d); return 0; }
 // [nexa:vktex-end]
     g.booted = 1;
     return 1;
@@ -427,7 +479,7 @@ inline void scene_note_simple() {
     g.simpleOpen = 1;
 // [nexa:vktex-begin]
     Dev& d = dev();
-    g.texN = 0; g.stage.used = 0;
+    g.stage.used = 0;
     for (Stage& s : g.extra) free_stage(d, s);
     g.extra.clear();
 // [nexa:vktex-end]
@@ -448,18 +500,26 @@ inline uint64_t vert_upload(Dev& d, const void* data, uint64_t bytes) {
 inline void draw_tex(const float* xyz, int nvert, const unsigned char* rgba, int w, int h, int cutout, int twoSided, const float* mvp) {
     Dev& d = dev();
     Gpu& g = gpu();
-    if (!d.framing || !xyz || nvert <= 0 || !rgba || !mvp || g.texN >= (int)g.texSets.size()) return;
+    if (!d.framing || !xyz || nvert <= 0 || !rgba || !mvp) return;
     int pipe = (twoSided || cutout) ? 1 : 0;
     if (!g.pipeTex[pipe]) return;
-    close_pass(d);
-    uint64_t view = upload_rgba(d, rgba, rgba, w, h, 4);
-    uint64_t set = g.texSets[(size_t)g.texN++];
-    write_img(d, set, 0, g.sampRep, view ? view : g.white.view);
-    if (g.passSwapL && d.imageIndex < g.fbSwapL.size() && g.fbSwapL[d.imageIndex]) {
-        begin_pass(d, g.passSwapL, g.fbSwapL[d.imageIndex], (uint32_t)d.swapW, (uint32_t)d.swapH, 2, 0, 0, 0);
-        set_viewport(d);
-        g.simpleOpen = 1;
-    } else return;
+    // A texture already up is drawn in the swapchain pass that is open; only
+    // an upload, which a pass cannot hold, ends it and starts it again.
+    int at = tex_find(rgba, w, h);
+    if (at < 0) {
+        close_pass(d);
+        upload_rgba(d, rgba, rgba, w, h, 4);
+        at = tex_find(rgba, w, h);
+    }
+    if (!g.simpleOpen) {
+        if (g.passSwapL && d.imageIndex < g.fbSwapL.size() && g.fbSwapL[d.imageIndex]) {
+            begin_pass(d, g.passSwapL, g.fbSwapL[d.imageIndex], (uint32_t)d.swapW, (uint32_t)d.swapH, 2, 0, 0, 0);
+            set_viewport(d);
+            g.simpleOpen = 1;
+        } else return;
+    }
+    uint64_t set = at >= 0 && g.texSets[(size_t)at] ? g.texSets[(size_t)at] : g.whiteSet;
+    if (!set) return;
     uint64_t off = vert_upload(d, xyz, (uint64_t)nvert * 32ull);
     if (off == ~0ull) return;
     float cut = cutout ? 1.0f : 0.0f;
