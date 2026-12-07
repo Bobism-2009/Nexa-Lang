@@ -166,6 +166,7 @@ struct Dev {
     NEXA_VK_FN(CmdCopyBufferToImage, void(__stdcall*)(void*, uint64_t, uint64_t, uint32_t, uint32_t, const void*))
     NEXA_VK_FN(CmdCopyImageToBuffer, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, const void*))
     NEXA_VK_FN(CmdResolveImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*))
+    NEXA_VK_FN(CmdBlitImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*, uint32_t))
     NEXA_VK_FN(CreateBuffer, int32_t(__stdcall*)(void*, const void*, const void*, uint64_t*))
     NEXA_VK_FN(DestroyBuffer, void(__stdcall*)(void*, uint64_t, const void*))
     NEXA_VK_FN(GetBufferMemoryRequirements, void(__stdcall*)(void*, uint64_t, void*))
@@ -364,11 +365,11 @@ inline int make_depth(Dev& d, uint32_t w, uint32_t h) {
     return d.CreateImageView(d.device, &view, nullptr, &d.depthView) == 0;
 }
 
-inline int make_view(Dev& d, uint64_t image, uint32_t format, uint32_t aspect, uint64_t* out) {
+inline int make_view(Dev& d, uint64_t image, uint32_t format, uint32_t aspect, uint64_t* out, uint32_t levels = 1) {
     struct Comp { uint32_t r, g, b, a; };
     struct Range { uint32_t aspect, baseMip, levels, baseLayer, layers; };
     struct View { uint32_t sType; const void* pNext; uint32_t flags; uint64_t image; uint32_t type; uint32_t format; Comp c; Range range; } view{};
-    view.sType = 15; view.image = image; view.type = 1; view.format = format; view.range.aspect = aspect; view.range.levels = 1; view.range.layers = 1;
+    view.sType = 15; view.image = image; view.type = 1; view.format = format; view.range.aspect = aspect; view.range.levels = levels; view.range.layers = 1;
     return d.CreateImageView(d.device, &view, nullptr, out) == 0;
 }
 
@@ -809,6 +810,7 @@ inline int open(void* hwnd, int vsyncOn) {
     NEXA_LOAD(CmdCopyBufferToImage, "vkCmdCopyBufferToImage")
     NEXA_LOAD(CmdCopyImageToBuffer, "vkCmdCopyImageToBuffer")
     NEXA_LOAD(CmdResolveImage, "vkCmdResolveImage")
+    NEXA_LOAD(CmdBlitImage, "vkCmdBlitImage")
     NEXA_LOAD(CreateBuffer, "vkCreateBuffer")
     NEXA_LOAD(DestroyBuffer, "vkDestroyBuffer")
     NEXA_LOAD(GetBufferMemoryRequirements, "vkGetBufferMemoryRequirements")

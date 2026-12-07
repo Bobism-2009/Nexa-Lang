@@ -168,6 +168,7 @@ struct Dev {
     NEXA_VK_FN(CmdCopyBufferToImage, void(__stdcall*)(void*, uint64_t, uint64_t, uint32_t, uint32_t, const void*))
     NEXA_VK_FN(CmdCopyImageToBuffer, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, const void*))
     NEXA_VK_FN(CmdResolveImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*))
+    NEXA_VK_FN(CmdBlitImage, void(__stdcall*)(void*, uint64_t, uint32_t, uint64_t, uint32_t, uint32_t, const void*, uint32_t))
     NEXA_VK_FN(CreateBuffer, int32_t(__stdcall*)(void*, const void*, const void*, uint64_t*))
     NEXA_VK_FN(DestroyBuffer, void(__stdcall*)(void*, uint64_t, const void*))
     NEXA_VK_FN(GetBufferMemoryRequirements, void(__stdcall*)(void*, uint64_t, void*))
@@ -366,11 +367,11 @@ inline int make_depth(Dev& d, uint32_t w, uint32_t h) {
     return d.CreateImageView(d.device, &view, nullptr, &d.depthView) == 0;
 }
 
-inline int make_view(Dev& d, uint64_t image, uint32_t format, uint32_t aspect, uint64_t* out) {
+inline int make_view(Dev& d, uint64_t image, uint32_t format, uint32_t aspect, uint64_t* out, uint32_t levels = 1) {
     struct Comp { uint32_t r, g, b, a; };
     struct Range { uint32_t aspect, baseMip, levels, baseLayer, layers; };
     struct View { uint32_t sType; const void* pNext; uint32_t flags; uint64_t image; uint32_t type; uint32_t format; Comp c; Range range; } view{};
-    view.sType = 15; view.image = image; view.type = 1; view.format = format; view.range.aspect = aspect; view.range.levels = 1; view.range.layers = 1;
+    view.sType = 15; view.image = image; view.type = 1; view.format = format; view.range.aspect = aspect; view.range.levels = levels; view.range.layers = 1;
     return d.CreateImageView(d.device, &view, nullptr, out) == 0;
 }
 
@@ -1039,30 +1040,30 @@ inline void free_stage(Dev& d, Stage& s) {
     s = Stage{};
 }
 
-inline int make_image(Dev& d, Img& im, uint32_t fmt, uint32_t w, uint32_t h, uint32_t samples, uint32_t usage, uint32_t aspect) {
+inline int make_image(Dev& d, Img& im, uint32_t fmt, uint32_t w, uint32_t h, uint32_t samples, uint32_t usage, uint32_t aspect, uint32_t mips = 1) {
     struct Info {
         uint32_t sType; const void* pNext; uint32_t flags; uint32_t type; uint32_t format;
         uint32_t ew, eh, ed; uint32_t mips, layers, samples, tiling, usage, sharing, qcount;
         const void* q; uint32_t initial;
     } img{};
     img.sType = 14; img.type = 1; img.format = fmt; img.ew = w; img.eh = h; img.ed = 1;
-    img.mips = 1; img.layers = 1; img.samples = samples; img.tiling = 0; img.usage = usage;
+    img.mips = mips; img.layers = 1; img.samples = samples; img.tiling = 0; img.usage = usage;
     if (d.CreateImage(d.device, &img, nullptr, &im.image) != 0 || !im.image) return 0;
     if (!image_mem(d, im.image, 1u, &im.mem)) { free_img(d, im); return 0; }
-    if (!make_view(d, im.image, fmt, aspect, &im.view)) { free_img(d, im); return 0; }
+    if (!make_view(d, im.image, fmt, aspect, &im.view, mips)) { free_img(d, im); return 0; }
     im.w = (int)w; im.h = (int)h;
     return 1;
 }
 
 inline void barrier(Dev& d, uint64_t image, uint32_t aspect, uint32_t srcS, uint32_t dstS,
-                    uint32_t srcA, uint32_t dstA, uint32_t oldL, uint32_t neu) {
+                    uint32_t srcA, uint32_t dstA, uint32_t oldL, uint32_t neu, uint32_t mip = 0, uint32_t levels = 1) {
     struct Range { uint32_t aspect, mip, levels, layer, layers; };
     struct Barr {
         uint32_t sType; const void* pNext; uint32_t srcA, dstA, oldL, neu, srcQ, dstQ;
         uint64_t image; Range range;
     } b{};
     b.sType = 45; b.srcA = srcA; b.dstA = dstA; b.oldL = oldL; b.neu = neu; b.srcQ = ~0u; b.dstQ = ~0u;
-    b.image = image; b.range = { aspect, 0, 1, 0, 1 };
+    b.image = image; b.range = { aspect, mip, levels, 0, 1 };
     d.CmdPipelineBarrier(d.cmd, srcS, dstS, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
@@ -1268,16 +1269,33 @@ inline uint64_t upload_rgba(Dev& d, const void* key, const unsigned char* px, in
         }
         src = rgba.data();
     }
+    // Every smaller size down to one texel, each a filtered half of the one
+    // above: a texture seen from afar or at a slant reads the size that fits
+    // the screen, so it stays smooth instead of picking scattered texels.
+    uint32_t mips = 1;
+    if (d.CmdBlitImage) while (((uint32_t)(w > h ? w : h) >> mips) > 0) ++mips;
     Img im;
-    if (!make_image(d, im, 37, (uint32_t)w, (uint32_t)h, 1, 0x2 | 0x4, 1)) return g.white.view;
+    if (!make_image(d, im, 37, (uint32_t)w, (uint32_t)h, 1, 0x1 | 0x2 | 0x4, 1, mips)) return g.white.view;
     uint64_t buf = 0, off = 0;
     if (!stage_bytes(d, src, (uint64_t)w * h * 4, &buf, &off)) { free_img(d, im); return g.white.view; }
-    barrier(d, im.image, 1, 1, 0x1000, 0, 0x1000, 0, 7);
+    barrier(d, im.image, 1, 1, 0x1000, 0, 0x1000, 0, 7, 0, mips);
     struct Subr { uint32_t aspect, mip, layer, count; };
     struct Copy { uint64_t off; uint32_t row, height; Subr sub; int32_t x, y, z; uint32_t w, h, dep; } copy{};
     copy.off = off; copy.sub = { 1, 0, 0, 1 }; copy.w = (uint32_t)w; copy.h = (uint32_t)h; copy.dep = 1;
     d.CmdCopyBufferToImage(d.cmd, buf, im.image, 7, 1, &copy);
-    barrier(d, im.image, 1, 0x1000, 0x80, 0x1000, 0x20, 7, 5);
+    struct Off3 { int32_t x, y, z; };
+    struct Blit { Subr src; Off3 s0, s1; Subr dst; Off3 d0, d1; };
+    int32_t mw = w, mh = h;
+    for (uint32_t i = 1; i < mips; ++i) {
+        barrier(d, im.image, 1, 0x1000, 0x1000, 0x1000, 0x800, 7, 6, i - 1, 1);
+        Blit b{};
+        b.src = { 1, i - 1, 0, 1 }; b.s1 = { mw, mh, 1 };
+        mw = mw > 1 ? mw / 2 : 1; mh = mh > 1 ? mh / 2 : 1;
+        b.dst = { 1, i, 0, 1 }; b.d1 = { mw, mh, 1 };
+        d.CmdBlitImage(d.cmd, im.image, 6, im.image, 7, 1, &b, 1);
+    }
+    if (mips > 1) barrier(d, im.image, 1, 0x1000, 0x80, 0x800, 0x20, 6, 5, 0, mips - 1);
+    barrier(d, im.image, 1, 0x1000, 0x80, 0x1000, 0x20, 7, 5, mips - 1, 1);
     im.key = key; im.keyW = w; im.keyH = h;
     uint64_t view = im.view;
     g.textures.push_back(im);
@@ -1525,6 +1543,7 @@ inline int scene_boot(Dev& d) {
     auto samp = [&](uint64_t* out, uint32_t filter, uint32_t addr, uint32_t border) {
         struct Samp { uint32_t sType; const void* pNext; uint32_t flags; uint32_t mag, minf, mip, u, v, w; float bias; uint32_t anisoEn; float maxAniso; uint32_t cmpEn, cmp; float minLod, maxLod; uint32_t border, unnorm; } s{};
         s.sType = 31; s.mag = s.minf = filter; s.mip = filter ? 1u : 0u; s.u = s.v = s.w = addr; s.border = border;
+        s.maxLod = filter ? 1000.0f : 0.0f;  // every mip a texture has; an image of one level has only that
         return d.CreateSampler(d.device, &s, nullptr, out) == 0;
     };
     if (!samp(&g.sampLin, 1, 2, 0) || !samp(&g.sampNear, 0, 2, 0) || !samp(&g.sampSh, 0, 3, 2) || !samp(&g.sampRep, 1, 0, 0)) { fail("scene sampler"); scene_down(d); return 0; }
@@ -2228,6 +2247,7 @@ inline int open(void* hwnd, int vsyncOn) {
     NEXA_LOAD(CmdCopyBufferToImage, "vkCmdCopyBufferToImage")
     NEXA_LOAD(CmdCopyImageToBuffer, "vkCmdCopyImageToBuffer")
     NEXA_LOAD(CmdResolveImage, "vkCmdResolveImage")
+    NEXA_LOAD(CmdBlitImage, "vkCmdBlitImage")
     NEXA_LOAD(CreateBuffer, "vkCreateBuffer")
     NEXA_LOAD(DestroyBuffer, "vkDestroyBuffer")
     NEXA_LOAD(GetBufferMemoryRequirements, "vkGetBufferMemoryRequirements")

@@ -71,6 +71,34 @@ inline std::string gfx3dApiCpp(bool pad, bool aa, bool fog);
 inline void gfx3dApplyAa(std::string& s);
 // The same, for gfx3d.fog. Off in every program that never calls it.
 inline void gfx3dApplyFog(std::string& s);
+// The same on Vulkan: a pass over the finished frame (gfx3d_fog_vk.inc).
+inline void gfx3dApplyFogVk(std::string& s);
+// The two shared fragment shaders, OpenGL 3.3's and WebGL's, as written in
+// the runtime: f(begin, end) for each, the span of its text. An edit made
+// through this reaches those two and no other shader. f may change the text;
+// the second is looked up again after the first has run.
+template <class F> inline void gfx3dEachMainFs(std::string& s, F f) {
+    const char* names[2] = { "static const char* __nexa_g33_fs =\n", "static const char* __nexa_g3_fs =\n" };
+    for (const char* n : names) {
+        const size_t a = s.find(n);
+        if (a == std::string::npos) continue;
+        const size_t e = s.find("\";\n", a);
+        if (e == std::string::npos) continue;
+        f(a, e);
+    }
+}
+// Just after the texture's block ("c *= t.rgb;" and its brace) in each of the
+// two, whatever else has been put after it: where an edit to the surface's
+// colour goes. With want, only a shader whose text holds it.
+inline void gfx3dAfterTexture(std::string& s, const std::string& add, const char* want = nullptr) {
+    gfx3dEachMainFs(s, [&](size_t a, size_t e) {
+        if (want && s.find(want, a) >= e) return;
+        const std::string tex = "    \"    c *= t.rgb;\\n\"\n    \"  }\\n\"\n";
+        const size_t at = s.find(tex, a);
+        if (at == std::string::npos || at >= e) return;
+        s.insert(at + tex.size(), add);
+    });
+}
 // gfx3d.mirror. A program that never calls it does not run this.
 inline void gfx3dApplyMirror(std::string& s);
 // gfx3d.shadow. The light's picture, then the camera's. Off unless asked for.
@@ -78,6 +106,8 @@ inline void gfx3dApplyShadow(std::string& s);
 // gfx3d.lamp. A light with a place. Off unless asked for, and applied after
 // the shadow so a program that uses both can be bright inside the shade.
 inline void gfx3dApplyLamp(std::string& s);
+// The lamp's and glint's own programs on the default window, fogged.
+inline void gfx3dLegacyProgFog(std::string& s);
 // gfx3d.glint. A tight highlight toward the camera. Off unless asked for,
 // and applied after the lamp so it can ride that light as well as the sun.
 inline void gfx3dApplyGlint(std::string& s);
@@ -655,6 +685,7 @@ static double __nexa_g3_now_ms(void) {
     if (shadow) gfx3dApplyShadow(s);
     if (lamp) gfx3dApplyLamp(s);
     if (glint) gfx3dApplyGlint(s);
+    if (lamp || glint) gfx3dLegacyProgFog(s);
     if (bloom) gfx3dApplyBloom(s);
     gfx3dApplyLook(s, rays, grade);
     gfx3dApplyPost(s, bloom, rays, grade);
@@ -1139,8 +1170,10 @@ static void __nexa_g3_platform_camera(void) {
         "    __nexa_g3_fog_on = 0;\n"
         "    return 0;\n"
         "}\n");
+    gfx3dApplyFogVk(s);
 }
 
+#include "gfx3d_fog_vk.inc"
 #include "gfx3d_shadow.inc"
 #include "gfx3d_lamp.inc"
 #include "gfx3d_glint.inc"

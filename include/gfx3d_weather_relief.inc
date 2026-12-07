@@ -268,9 +268,10 @@ inline void gfx3dApplyWeatherRelief(std::string& s, std::string& wx) {
     put("        \"  gl_FragColor.rgb *= mix(vec3(nexaAo), nexaRelit, nexaSun);\\n\"\n",
         "        \"  gl_FragColor.rgb *= mix(vec3(nexaAo), nexaRelit, nexaSun);\\n\"\n"
         "        \"  gl_FragColor.rgb = nexaWx(gl_FragColor.rgb);\\n\"\n");
-    // OpenGL 3.3 and WebGL: after the texture, before the fog.
-    all("\n    \"    c *= t.rgb;\\n\"\n    \"  }\\n\"\n    \"  if (uFogOn > 0.5) {\\n\"\n",
-        "\n    \"    c *= t.rgb;\\n\"\n    \"  }\\n\"\n    \"  c = nexaWx(c);\\n\"\n    \"  if (uFogOn > 0.5) {\\n\"\n");
+    // OpenGL 3.3 and WebGL: just after the texture, so ahead of a shadow,
+    // a glint and the fog, whichever of them the program has (the fogged
+    // shader is the one that carries it).
+    gfx3dAfterTexture(s, "    \"  c = nexaWx(c);\\n\"\n", "uniform float uFogOn;");
     // The calls: at each relief binding, with its program.
     put("        u3f(__nexa_g3_relief_u_up, V[4], V[5], V[6]);\n    }\n#else\n",
         "        u3f(__nexa_g3_relief_u_up, V[4], V[5], V[6]);\n    }\n"

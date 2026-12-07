@@ -1510,9 +1510,13 @@ ARGUMENT TYPES
                                    sits at, not the straight line to the eye.
                                    The call answers 1. Five numbers, or none:
                                    one to four is a half-written fog and is
-                                   refused. A Vulkan window draws its own
-                                   colour, and a gfx3d.shader you wrote is left
-                                   as you wrote it
+                                   refused. Every renderer fogs: the OpenGL
+                                   windows, Vulkan and the browser. Vulkan lays
+                                   it over the finished picture from how deep
+                                   each pixel is, so there it covers a
+                                   gfx3d.shader's shapes too; elsewhere a
+                                   gfx3d.shader you wrote is left as you wrote
+                                   it
   gfx3d.fog()                    - turn the fog off, and answer 0.
                                    A program that never calls either form
                                    carries none of this
@@ -1576,8 +1580,7 @@ ARGUMENT TYPES
                                    from; ambient() reads back weather's.
                                    Shapes drawn with gfx3d.tri, line3 and grid
                                    take no wet or snow and give no shelter.
-                                   Vulkan has no fog, so there the distance
-                                   stays clear. Costs, the weather demo (a
+                                   Costs, the weather demo (a
                                    terrain, relief stone) at 960x640: ~0.1ms
                                    a frame clear, ~1.6-1.9ms in rain or snow;
                                    more for a frame where what is drawn has
@@ -1641,19 +1644,23 @@ ARGUMENT TYPES
                                    1. A flat face stays mostly flat: the
                                    highlight is only a few degrees wide, so a
                                    face lights up only where it aims the bounce
-                                   at you. Lines are left alone. A shape
-                                   wearing a texture gets its highlight added
-                                   on top of the picture, worked out at each
-                                   corner; a texture with see-through holes
-                                   is left alone
+                                   at you. Lines are left alone. The OpenGL
+                                   windows and the browser work it out a pixel
+                                   at a time, so a big sphere's highlight is a
+                                   round spot; Vulkan works it out at each
+                                   corner and blends between them, so there it
+                                   is softer and can smear across a face. A
+                                   shape wearing a texture gets its highlight
+                                   added on top of the picture; a texture with
+                                   see-through holes is left alone
   gfx3d.glint(level)             - how strong that highlight is, from 0 to 255.
                                    0 turns it off and answers 0. The sun's
                                    highlight is part of the sun, so a shadow
                                    darkens it. The lamp's is added after the
                                    shadow, so it can sit in the shade. On
-                                   Vulkan the highlight is added at each corner,
-                                   and a shadow there darkens it with the sun.
-                                   The OpenGL window darkens only the sun's.
+                                   Vulkan a shadow darkens the lamp's highlight
+                                   with the sun's; the OpenGL windows and the
+                                   browser darken only the sun's.
                                    A program that never calls either form
                                    carries none of this
   gfx3d.bloom()                  - bright pixels bleed a wide, soft glow
@@ -2178,8 +2185,7 @@ ARGUMENT TYPES
                                    gfx3d.relief(0) stops. Every renderer: the
                                    OpenGL windows, Vulkan and the browser. On
                                    Vulkan a textured shape in such a program
-                                   also takes and casts gfx3d.shadow's shadow,
-                                   and its textures carry mip levels.
+                                   also takes and casts gfx3d.shadow's shadow.
                                    Examples/textures/make_textures.py writes
                                    a *_h.jpg beside each of its stones
   gfx3d.merge()                  - shapes drawn after it are kept, not drawn:

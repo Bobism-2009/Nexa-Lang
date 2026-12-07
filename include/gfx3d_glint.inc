@@ -3,6 +3,325 @@
 // stays as written. Applied after the lamp: the sun's highlight is added
 // before a shadow darkens the colour, and the lamp's is added after, the
 // same way the lamp's own light is.
+// OpenGL 3.3 and WebGL: the highlight a pixel at a time, in the shared
+// shader, as the default OpenGL window's own shader works it out. The sums
+// are those of __nexa_g3_glint_add, in world space: the shape's normal (its
+// mesh's, or the face's own from screen derivatives), the eye, the sun and
+// the lamp. The sun's is added before a shadow darkens the colour, the
+// lamp's after; both before the fog. Over a texture too, so a shape wearing
+// one needs no second draw on these two.
+// The other half of it: each mesh's normals in a buffer, sent once, and the
+// uniforms set before each 3.3 or WebGL draw and turned off after it, so a
+// draw that is not a shape (the mirror's pane) gets none.
+inline void gfx3dGlintPerPixelRuntime(std::string& s, bool lamp) {
+    auto put = [&](const std::string& from, const std::string& to) -> bool {
+        const size_t at = s.find(from);
+        if (at == std::string::npos) return false;
+        s.replace(at, from.size(), to);
+        return true;
+    };
+    auto after = [&](const std::string& at, const std::string& add) { put(at, at + add); };
+    auto before = [&](const std::string& at, const std::string& add) { put(at, add + at); };
+
+    after("    unsigned gl_pos = 0;     // WebGL / 3.3: pos, uploaded once\n",
+          "    unsigned gl_gnrm = 0;    // WebGL / 3.3: nrm, for gfx3d.glint\n");
+    before("        m.gl_pos = 0;\n        m.gl_uv = 0;\n", "        m.gl_gnrm = 0;\n");
+
+    // What both backends send: the model matrix and the one for its normals,
+    // the eye, the sun, the level, and the lamp where there is one.
+    before("static void __nexa_g3_apply_camera(void) {\n",
+        "struct __nexa_G3GlPx {\n"
+        "    float m[16], nm[9], eye[3], sun[3], sunCol[3], lv, side, mesh, lamp[3], lampCol[3], reach;\n"
+        "};\n"
+        "static const char* const __nexa_g3_glpx_names[11] = { \"uGlM\", \"uGlNM\", \"uGlEye\", \"uGlSun\",\n"
+        "    \"uGlSunCol\", \"uGlLv\", \"uGlSide\", \"uGlMesh\", \"uGlLamp\", \"uGlLampCol\", \"uGlReach\" };\n"
+        "static int __nexa_g3_glpx_on = 0;  // set by a draw, cleared after it\n"
+        "static void __nexa_g3_glpx_vals(__nexa_G3GlPx& v, const float* M, int mesh, int side);\n");
+    std::string vals =
+        "static void __nexa_g3_glpx_vals(__nexa_G3GlPx& v, const float* M, int mesh, int side) {\n"
+        "    static const float I[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };\n"
+        "    if (!M) M = I;\n"
+        "    for (int i = 0; i < 16; i++) v.m[i] = M[i];\n"
+        "    // The normals' matrix: the cofactors of M's turn, its columns the\n"
+        "    // crosses of M's, the right way out when M mirrors.\n"
+        "    const float* c[3] = { M, M + 4, M + 8 };\n"
+        "    for (int k = 0; k < 3; k++) {\n"
+        "        const float* a = c[(k + 1) % 3];\n"
+        "        const float* b = c[(k + 2) % 3];\n"
+        "        v.nm[k * 3] = a[1] * b[2] - a[2] * b[1];\n"
+        "        v.nm[k * 3 + 1] = a[2] * b[0] - a[0] * b[2];\n"
+        "        v.nm[k * 3 + 2] = a[0] * b[1] - a[1] * b[0];\n"
+        "    }\n"
+        "    if (M[0] * v.nm[0] + M[1] * v.nm[1] + M[2] * v.nm[2] < 0.0f)\n"
+        "        for (int i = 0; i < 9; i++) v.nm[i] = -v.nm[i];\n"
+        "    for (int i = 0; i < 3; i++) v.eye[i] = __nexa_g3.eye[i];\n"
+        "    float lx = __nexa_g3_lx, ly = __nexa_g3_ly, lz = __nexa_g3_lz;\n"
+        "    float ll = std::sqrt(lx * lx + ly * ly + lz * lz);\n"
+        "    if (ll > 1e-8f) { lx /= ll; ly /= ll; lz /= ll; }\n"
+        "    v.sun[0] = lx; v.sun[1] = ly; v.sun[2] = lz;\n"
+        "    v.sunCol[0] = __nexa_g3_lr; v.sunCol[1] = __nexa_g3_lg; v.sunCol[2] = __nexa_g3_lb;\n"
+        "    v.lv = __nexa_g3_glint;\n"
+        "    v.side = side ? 1.0f : 0.0f;\n"
+        "    v.mesh = mesh ? 1.0f : 0.0f;\n"
+        "    v.reach = 0.0f;\n";
+    if (lamp) {
+        vals +=
+            "    if (__nexa_g3_lamp_on && __nexa_g3_lamp_reach > 0.0f) {\n"
+            "        v.lamp[0] = __nexa_g3_lamp_x; v.lamp[1] = __nexa_g3_lamp_y; v.lamp[2] = __nexa_g3_lamp_z;\n"
+            "        v.lampCol[0] = __nexa_g3_lamp_r; v.lampCol[1] = __nexa_g3_lamp_g; v.lampCol[2] = __nexa_g3_lamp_b;\n"
+            "        v.reach = __nexa_g3_lamp_reach;\n"
+            "    }\n";
+    }
+    vals += "}\n\n";
+    before("static void __nexa_g3_glint_one(float* rgb, float wx, float wy, float wz,\n", vals);
+
+    // The uniforms a draw sets, the same on both: the program's locations in
+    // u, its uniform calls in the macros the two bodies below spell out.
+    auto body = [&](const std::string& pre, const std::string& u, const std::string& a,
+                    const std::string& f1, const std::string& f3, const std::string& m3,
+                    const std::string& m4, const std::string& buf) {
+        return
+            "    if (off || !__nexa_g3_glint_on || __nexa_g3_glint <= 0.0f) return;\n"
+            "    __nexa_G3GlPx v;\n"
+            "    const int mesh = m && !m->nrm.empty() && m->nrm.size() >= m->pos.size();\n"
+            "    __nexa_g3_glpx_vals(v, M, mesh, m ? m->two_sided : __nexa_g3_two_sided);\n"
+            "    const __nexa_GLint* u = " + u + ";\n"
+            "    __nexa_g3_glpx_on = 1;\n"
+            "    if (u[5] >= 0) " + f1 + "(u[5], v.lv);\n"
+            "    if (mesh && " + a + " >= 0) {\n"
+            "        if (!m->gl_gnrm) {\n"
+            "            " + pre + "GenBuffers(1, &m->gl_gnrm);\n"
+            "            " + pre + "BindBuffer(NEXA_GL_ARRAY_BUFFER, m->gl_gnrm);\n"
+            "            " + pre + "BufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(m->nrm.size() * sizeof(float)),\n"
+            "                " + buf + "m->nrm.data(), NEXA_GL_STATIC_DRAW);\n"
+            "        }\n"
+            "        " + pre + "BindBuffer(NEXA_GL_ARRAY_BUFFER, m->gl_gnrm);\n"
+            "        " + pre + "EnableVertexAttribArray((__nexa_GLuint)" + a + ");\n"
+            "        " + pre + "VertexAttribPointer((__nexa_GLuint)" + a + ", 3, NEXA_GL_FLOAT, 0, 0, (const void*)0);\n"
+            "    }\n"
+            "    if (u[0] >= 0) " + m4 + "(u[0], 1, 0, v.m);\n"
+            "    if (u[1] >= 0) " + m3 + "(u[1], 1, 0, v.nm);\n"
+            "    if (u[2] >= 0) " + f3 + "(u[2], v.eye[0], v.eye[1], v.eye[2]);\n"
+            "    if (u[3] >= 0) " + f3 + "(u[3], v.sun[0], v.sun[1], v.sun[2]);\n"
+            "    if (u[4] >= 0) " + f3 + "(u[4], v.sunCol[0], v.sunCol[1], v.sunCol[2]);\n"
+            "    if (u[6] >= 0) " + f1 + "(u[6], v.side);\n"
+            "    if (u[7] >= 0) " + f1 + "(u[7], v.mesh);\n" +
+            (lamp ?
+            "    if (u[8] >= 0) " + f3 + "(u[8], v.lamp[0], v.lamp[1], v.lamp[2]);\n"
+            "    if (u[9] >= 0) " + f3 + "(u[9], v.lampCol[0], v.lampCol[1], v.lampCol[2]);\n"
+            "    if (u[10] >= 0) " + f1 + "(u[10], v.reach);\n" : std::string());
+    };
+
+    // OpenGL 3.3.
+    after("static __nexa_GLint __nexa_g33_u_mvp = -1;\n",
+          "static __nexa_GLint __nexa_g33_a_gln = -1;\n"
+          "static __nexa_GLint __nexa_g33_gp[11] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };\n"
+          "static __nexa_GLuint __nexa_g33_gp_prog = 0;\n");
+    after("    __nexa_g33_a_uv = __nexa_g33.GetAttribLocation(__nexa_g33_prog, \"aUV\");\n",
+          "    __nexa_g33_a_gln = __nexa_g33.GetAttribLocation(__nexa_g33_prog, \"aGlN\");\n"
+          "    for (int i = 0; i < 11; i++) __nexa_g33_gp[i] = __nexa_g33.GetUniformLocation(__nexa_g33_prog, __nexa_g3_glpx_names[i]);\n"
+          "    __nexa_g33_gp_prog = __nexa_g33_prog;\n");
+    before("static void __nexa_g3_core_mvp(const float* M, float* mvp) {\n",
+        "// gfx3d.glint's part of a 3.3 draw, with the program in use. A batch has\n"
+        "// no normals of its own: its faces' come from the shader.\n"
+        "static void __nexa_g3_glpx_use33(__nexa_G3Mesh* m, const float* M, int off) {\n"
+        "    if (__nexa_g33_prog != __nexa_g33_gp_prog) return;\n"
+        "    typedef void (NEXA_GLAPI *U3f)(int, float, float, float);\n"
+        "    typedef void (NEXA_GLAPI *Um3)(int, int, unsigned char, const float*);\n"
+        "    static U3f u3f = nullptr; static Um3 um3 = nullptr;\n"
+        "    static int got = 0;\n"
+        "    if (!got) {\n"
+        "        u3f = (U3f)__nexa_g3_glproc(\"glUniform3f\");\n"
+        "        um3 = (Um3)__nexa_g3_glproc(\"glUniformMatrix3fv\");\n"
+        "        got = 1;\n"
+        "    }\n"
+        "    if (!u3f || !um3) off = 1;\n" +
+        body("__nexa_g33.", "__nexa_g33_gp", "__nexa_g33_a_gln", "__nexa_g33.Uniform1f", "u3f", "um3",
+             "__nexa_g33.UniformMatrix4fv", "                      ") +
+        "}\n"
+        "\n"
+        "static void __nexa_g3_glpx_off33(void) {\n"
+        "    if (!__nexa_g3_glpx_on || __nexa_g33_prog != __nexa_g33_gp_prog) return;\n"
+        "    __nexa_g3_glpx_on = 0;\n"
+        "    if (__nexa_g33_gp[5] >= 0) __nexa_g33.Uniform1f(__nexa_g33_gp[5], 0.0f);\n"
+        "    if (__nexa_g33_a_gln >= 0) __nexa_g33.DisableVertexAttribArray((__nexa_GLuint)__nexa_g33_a_gln);\n"
+        "}\n"
+        "\n");
+    after("    __nexa_g33.Uniform1f(__nexa_g33_u_cut, cut ? 1.0f : 0.0f);\n",
+          "    __nexa_g3_glpx_use33(&m, M, cut);\n");
+    after("    __nexa_g33.Uniform1f(__nexa_g33_u_cut, 0.0f);\n",
+          "    __nexa_g3_glpx_use33(nullptr, nullptr, __nexa_g3_prim);\n");
+    put("    __nexa_gl.DrawArrays(NEXA_GL_TRIANGLES, 0, (__nexa_GLsizei)(m.pos.size() / 3));\n"
+        "    if (both) __nexa_gl.Enable(NEXA_GL_CULL_FACE);\n    return 1;\n",
+        "    __nexa_gl.DrawArrays(NEXA_GL_TRIANGLES, 0, (__nexa_GLsizei)(m.pos.size() / 3));\n"
+        "    if (both) __nexa_gl.Enable(NEXA_GL_CULL_FACE);\n"
+        "    __nexa_g3_glpx_off33();\n    return 1;\n");
+    after("    if (__nexa_g33_a_uv >= 0) __nexa_g33.DisableVertexAttribArray((__nexa_GLuint)__nexa_g33_a_uv);\n"
+          "    __nexa_gl.DrawArrays(__nexa_g3_prim ? NEXA_GL_LINES : NEXA_GL_TRIANGLES, 0, __nexa_g3_vn);\n",
+          "    __nexa_g3_glpx_off33();\n");
+
+    // WebGL.
+    if (s.find("void glUniform3f(") == std::string::npos)
+        after("void glUniform1f(__nexa_GLint, __nexa_GLfloat);\n",
+              "void glUniform3f(__nexa_GLint, __nexa_GLfloat, __nexa_GLfloat, __nexa_GLfloat);\n");
+    after("void glUniformMatrix4fv(__nexa_GLint, __nexa_GLsizei, __nexa_GLubyte, const __nexa_GLfloat*);\n",
+          "void glUniformMatrix3fv(__nexa_GLint, __nexa_GLsizei, __nexa_GLubyte, const __nexa_GLfloat*);\n");
+    after("static __nexa_GLint  __nexa_g3_u_mvp = -1;\n",
+          "static __nexa_GLint  __nexa_g3_a_gln = -1;\n"
+          "static __nexa_GLint  __nexa_g3_gp[11] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };\n");
+    after("    __nexa_g3_a_uv = glGetAttribLocation(__nexa_g3_prog, \"aUV\");\n",
+          "    __nexa_g3_a_gln = glGetAttribLocation(__nexa_g3_prog, \"aGlN\");\n"
+          "    for (int i = 0; i < 11; i++) __nexa_g3_gp[i] = glGetUniformLocation(__nexa_g3_prog, __nexa_g3_glpx_names[i]);\n");
+    before("// WebGL keeps no camera of its own, so the matrices go in as a uniform at\n",
+        "// gfx3d.glint's part of a WebGL draw, as __nexa_g3_glpx_use33.\n"
+        "static void __nexa_g3_glpx_use_gl(__nexa_G3Mesh* m, const float* M, int off) {\n" +
+        body("gl", "__nexa_g3_gp", "__nexa_g3_a_gln", "glUniform1f", "glUniform3f", "glUniformMatrix3fv",
+             "glUniformMatrix4fv", "           ") +
+        "}\n"
+        "\n"
+        "static void __nexa_g3_glpx_off_gl(void) {\n"
+        "    if (!__nexa_g3_glpx_on) return;\n"
+        "    __nexa_g3_glpx_on = 0;\n"
+        "    if (__nexa_g3_gp[5] >= 0) glUniform1f(__nexa_g3_gp[5], 0.0f);\n"
+        "    if (__nexa_g3_a_gln >= 0) glDisableVertexAttribArray((__nexa_GLuint)__nexa_g3_a_gln);\n"
+        "}\n"
+        "\n");
+    after("    glUniform1f(__nexa_g3_u_texon, tex ? 1.0f : 0.0f);\n",
+          "    __nexa_g3_glpx_use_gl(&m, M, tex && __nexa_g3_texs[(size_t)__nexa_g3_tex_cur].cutout);\n");
+    before("    glBindBuffer(NEXA_GL_ARRAY_BUFFER, __nexa_g3_vbo);\n"
+           "    glBufferData(NEXA_GL_ARRAY_BUFFER,\n"
+           "                 (__nexa_GLsizeiptr)(__nexa_g3_vn * 6 * (int)sizeof(float)),\n",
+           "    __nexa_g3_glpx_use_gl(nullptr, nullptr, __nexa_g3_prim);\n");
+    put("    glDrawArrays(NEXA_GL_TRIANGLES, 0, (__nexa_GLsizei)(m.pos.size() / 3));\n"
+        "    if (both) glEnable(NEXA_GL_CULL_FACE);\n    return 1;\n",
+        "    glDrawArrays(NEXA_GL_TRIANGLES, 0, (__nexa_GLsizei)(m.pos.size() / 3));\n"
+        "    if (both) glEnable(NEXA_GL_CULL_FACE);\n"
+        "    __nexa_g3_glpx_off_gl();\n    return 1;\n");
+    after("    glDrawArrays(__nexa_g3_prim ? NEXA_GL_LINES : NEXA_GL_TRIANGLES, 0, __nexa_g3_vn);\n",
+          "    __nexa_g3_glpx_off_gl();\n");
+}
+
+inline void gfx3dGlintPerPixel(std::string& s) {
+    auto ln = [](const std::string& t) { return "    \"" + t + "\\n\"\n"; };
+    const bool lamp = s.find("static int __nexa_g3_lamp_on = 0;") != std::string::npos;
+    const bool shadow = s.find("uniform float uShadowOn;") != std::string::npos;
+    // [a, e) of a shader's text, by the line that names it.
+    auto span = [&](const char* name, size_t& a, size_t& e) -> bool {
+        a = s.find(name);
+        if (a == std::string::npos) return false;
+        e = s.find("\";\n", a);
+        return e != std::string::npos;
+    };
+    // Insert add next to the first at inside that shader (after it, or before).
+    auto near = [&](const char* name, const std::string& at, const std::string& add, bool after) -> bool {
+        size_t a, e;
+        if (!span(name, a, e)) return false;
+        const size_t p = s.find(at, a);
+        if (p == std::string::npos || p >= e) return false;
+        s.insert(after ? p + at.size() : p, add);
+        return true;
+    };
+    const char* vs33 = "static const char* __nexa_g33_vs =\n";
+    const char* vsGl = "static const char* __nexa_g3_vs =\n";
+    const char* fs33 = "static const char* __nexa_g33_fs =\n";
+    const char* fsGl = "static const char* __nexa_g3_fs =\n";
+    if (s.find(fs33) == std::string::npos && s.find(fsGl) == std::string::npos) return;
+
+    // The vertex shaders hand on where the corner is and which way it faces.
+    const std::string body = ln("  vGlW = (uGlM * vec4(aPos, 1.0)).xyz;") + ln("  vGlN = uGlNM * aGlN;");
+    near(vs33, ln("#version 330 core"),
+         ln("in vec3 aGlN;") + ln("uniform mat4 uGlM;") + ln("uniform mat3 uGlNM;") +
+         ln("out vec3 vGlW;") + ln("out vec3 vGlN;"), true);
+    near(vs33, ln("  vCol = aCol;"), body, false);
+    {
+        size_t a, e;
+        if (span(vsGl, a, e)) {
+            s.insert(a + std::string(vsGl).size(),
+                     ln("attribute vec3 aGlN;") + ln("uniform mat4 uGlM;") + ln("uniform mat3 uGlNM;") +
+                     ln("varying vec3 vGlW;") + ln("varying vec3 vGlN;"));
+        }
+    }
+    near(vsGl, ln("  vCol = aCol;"), body, false);
+
+    // The fragment shaders. WebGL 1 needs the derivatives, and the full
+    // precision for them where the device has it (as gfx3d.relief asks).
+    {
+        size_t a, e;
+        if (span(fsGl, a, e) && s.find("GL_OES_standard_derivatives", a) >= e) {
+            s.insert(a + std::string(fsGl).size(), ln("#extension GL_OES_standard_derivatives : enable"));
+        }
+        if (span(fsGl, a, e)) {
+            const std::string med = ln("precision mediump float;");
+            const size_t p = s.find(med, a);
+            if (p != std::string::npos && p < e)
+                s.replace(p, med.size(), ln("#ifdef GL_FRAGMENT_PRECISION_HIGH") + ln("precision highp float;") +
+                                         ln("#else") + med + ln("#endif"));
+        }
+    }
+    std::string uni = ln("uniform float uGlLv;") + ln("uniform vec3 uGlEye;") + ln("uniform vec3 uGlSun;") +
+                      ln("uniform vec3 uGlSunCol;") + ln("uniform float uGlSide;") + ln("uniform float uGlMesh;");
+    if (lamp) uni += ln("uniform vec3 uGlLamp;") + ln("uniform vec3 uGlLampCol;") + ln("uniform float uGlReach;");
+    near(fs33, ln("uniform float uCut;"), ln("in vec3 vGlW;") + ln("in vec3 vGlN;") + uni, true);
+    near(fsGl, ln("uniform float uTexOn;"), ln("varying vec3 vGlW;") + ln("varying vec3 vGlN;") + uni, true);
+    // The face's own normal, from where its neighbours on screen are. Taken at
+    // the top, where every pixel of the face is still running.
+    const std::string geo = ln("  vec3 nexaGlG = cross(dFdx(vGlW), dFdy(vGlW));");
+    near(fs33, ln("  vec3 c = vCol;"), geo, true);
+    near(fsGl, ln("  vec3 c = vCol;"), geo, true);
+
+    // One light's highlight: L the unit direction to it, k its colour times
+    // the level and any falloff.
+    auto spot = [&](const std::string& p, const std::string& L, const std::string& k) {
+        return ln("    vec3 " + p + "n = (uGlMesh > 0.5) ? vGlN : nexaGlG;") +
+               ln("    vec3 " + p + "v = uGlEye - vGlW;") +
+               ln("    float " + p + "nl = dot(" + p + "n, " + p + "n);") +
+               ln("    float " + p + "vl = dot(" + p + "v, " + p + "v);") +
+               ln("    if (" + p + "nl > 0.0000001 && " + p + "vl > 0.0000001) {") +
+               ln("      " + p + "n = " + p + "n * inversesqrt(" + p + "nl);") +
+               ln("      " + p + "v = " + p + "v * inversesqrt(" + p + "vl);") +
+               ln("      float " + p + "d = dot(" + p + "n, " + L + ");") +
+               ln("      if (uGlSide > 0.5) " + p + "d = abs(" + p + "d);") +
+               ln("      else if (" + p + "d < 0.0) " + p + "d = 0.0;") +
+               ln("      vec3 " + p + "h = " + L + " + " + p + "v;") +
+               ln("      float " + p + "hl = dot(" + p + "h, " + p + "h);") +
+               ln("      if (" + p + "d > 0.0 && " + p + "hl > 0.0000001) {") +
+               ln("        float " + p + "nh = abs(dot(" + p + "n, " + p + "h * inversesqrt(" + p + "hl)));") +
+               ln("        c += " + k + " * (" + p + "d * pow(" + p + "nh, 256.0));") +
+               ln("      }") +
+               ln("    }");
+    };
+    gfx3dAfterTexture(s, ln("  if (uGlLv > 0.0) {") + spot("gs", "uGlSun", "uGlSunCol * uGlLv") + ln("  }"));
+    if (lamp) {
+        // After the shadow's darken (which sits ahead of the fog and the
+        // mirror), so the lamp's highlight can sit in the shade. Not in the
+        // light's own picture, which is depth and not colour.
+        const std::string lampAt =
+            ln(std::string("  if (uGlLv > 0.0 && uGlReach > 0.0") + (shadow ? " && uShadowOn > -0.5" : "") + ") {") +
+            ln("    vec3 lmp = uGlLamp - vGlW;") +
+            ln("    float lmp2 = dot(lmp, lmp);") +
+            ln("    if (lmp2 < uGlReach * uGlReach && lmp2 > 0.0000001) {") +
+            ln("      float lmpd = sqrt(lmp2);") +
+            ln("      float lmpt = 1.0 - lmpd / uGlReach;") +
+            ln("      lmp = lmp / lmpd;") +
+            spot("gp", "lmp", "uGlLampCol * (uGlLv * lmpt * lmpt)") +
+            ln("    }") +
+            ln("  }");
+        gfx3dEachMainFs(s, [&](size_t a, size_t e) {
+            const std::string marks[5] = {
+                ln("  if (uFogOn > 0.5 && uShadowOn > -0.5) {"), ln("  if (uFogOn > 0.5) {"),
+                "    \"  if (uMirrorOn > 0.5", ln("  fragColor = vec4(c, 1.0);"), ln("  gl_FragColor = vec4(c, 1.0);") };
+            size_t best = std::string::npos;
+            for (const std::string& m : marks) {
+                const size_t p = s.find(m, a);
+                if (p != std::string::npos && p < e && p < best) best = p;
+            }
+            if (best != std::string::npos) s.insert(best, lampAt);
+        });
+    }
+
+    gfx3dGlintPerPixelRuntime(s, lamp);
+}
+
 inline void gfx3dApplyGlint(std::string& s) {
     auto put = [&](const std::string& from, const std::string& to) -> bool {
         const size_t at = s.find(from);
@@ -207,11 +526,22 @@ static void __nexa_g3_glint_pack_all(float* v, int stride, int col, int n,
 // packed into it (it would only tint the texture): __nexa_g3_glint_over adds it on top.
 static void __nexa_g3_glint_pack(float* v, int stride, int col, int n,
                                  const float* pos, const float* nrm, const float* M, int two) {
+    // OpenGL 3.3 and WebGL add it in the shader, a pixel at a time.
+#if defined(NEXA_WASM)
+    return;
+#else
+    if (__nexa_g3.core33) return;
+#endif
     if (__nexa_g3_tex_cur) return;
     __nexa_g3_glint_pack_all(v, stride, col, n, pos, nrm, M, two);
 }
 
 static void __nexa_g3_glint_batch(void) {
+#if defined(NEXA_WASM)
+    return;
+#else
+    if (__nexa_g3.core33) return;
+#endif
     if (!__nexa_g3_glint_on || __nexa_g3_glint <= 0.0f || __nexa_g3_prim || __nexa_g3_tex_cur) return;
     for (int i = 0; i + 2 < __nexa_g3_vn; i += 3) {
         float* a = &__nexa_g3_vb[i * 6];
@@ -475,6 +805,11 @@ static void __nexa_g3_glint_add(int on) {
 }
 
 static void __nexa_g3_glint_over(__nexa_G3Mesh& m, const float* M) {
+#if defined(NEXA_WASM)
+    return;
+#else
+    if (__nexa_g3.core33) return;
+#endif
     if (__nexa_g3_glint_inside || !__nexa_g3_glint_on || __nexa_g3_glint <= 0.0f) return;
     const int tex = __nexa_g3_tex_cur;
     const size_t n = m.pos.size() / 3;
@@ -672,40 +1007,8 @@ static void __nexa_g3_glint_over(__nexa_G3Mesh& m, const float* M) {
             "    __nexa_g3_glint_batch();\n"
             "    glDrawArrays(__nexa_g3_prim ? NEXA_GL_LINES : NEXA_GL_TRIANGLES, 0, __nexa_g3_vn);\n");
     } else {
-        put("    if (L.gl_stale) {\n"
-            "        __nexa_g33.BufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(L.col.size() * sizeof(float)),\n"
-            "                              L.col.data(), NEXA_GL_DYNAMIC_DRAW);\n"
-            "        L.gl_stale = 0;\n"
-            "    }\n",
-            "    if (__nexa_g3_glint_on) {\n"
-            "        __nexa_g3_glint_col = L.col;\n"
-            "        __nexa_g3_glint_pack(__nexa_g3_glint_col.data(), 3, 0, (int)(m.pos.size() / 3),\n"
-            "            " + packMesh +
-            "        __nexa_g33.BufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(__nexa_g3_glint_col.size() * sizeof(float)),\n"
-            "                              __nexa_g3_glint_col.data(), NEXA_GL_DYNAMIC_DRAW);\n"
-            "        L.gl_stale = 0;\n"
-            "    } else if (L.gl_stale) {\n"
-            "        __nexa_g33.BufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(L.col.size() * sizeof(float)),\n"
-            "                              L.col.data(), NEXA_GL_DYNAMIC_DRAW);\n"
-            "        L.gl_stale = 0;\n"
-            "    }\n");
-        put("    if (L.gl_stale) {\n"
-            "        glBufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(L.col.size() * sizeof(float)),\n"
-            "                     L.col.data(), NEXA_GL_DYNAMIC_DRAW);\n"
-            "        L.gl_stale = 0;\n"
-            "    }\n",
-            "    if (__nexa_g3_glint_on) {\n"
-            "        __nexa_g3_glint_col = L.col;\n"
-            "        __nexa_g3_glint_pack(__nexa_g3_glint_col.data(), 3, 0, (int)(m.pos.size() / 3),\n"
-            "            " + packMesh +
-            "        glBufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(__nexa_g3_glint_col.size() * sizeof(float)),\n"
-            "                     __nexa_g3_glint_col.data(), NEXA_GL_DYNAMIC_DRAW);\n"
-            "        L.gl_stale = 0;\n"
-            "    } else if (L.gl_stale) {\n"
-            "        glBufferData(NEXA_GL_ARRAY_BUFFER, (__nexa_GLsizeiptr)(L.col.size() * sizeof(float)),\n"
-            "                     L.col.data(), NEXA_GL_DYNAMIC_DRAW);\n"
-            "        L.gl_stale = 0;\n"
-            "    }\n");
+        // OpenGL 3.3 and WebGL work the highlight out in the shader
+        // (gfx3dGlintPerPixel), so their colours go up as they are.
         put("        nexa_vk14::draw(tmp.data(), (int)n, 0, m.two_sided, mvp);\n",
             "        __nexa_g3_glint_pack(tmp.data(), 6, 3, (int)n, " + packMesh +
             "        nexa_vk14::draw(tmp.data(), (int)n, 0, m.two_sided, mvp);\n");
@@ -722,4 +1025,6 @@ static void __nexa_g3_glint_over(__nexa_G3Mesh& m, const float* M) {
             "    __nexa_g3_glint_batch();\n"
             "    glDrawArrays(__nexa_g3_prim ? NEXA_GL_LINES : NEXA_GL_TRIANGLES, 0, __nexa_g3_vn);\n");
     }
+
+    gfx3dGlintPerPixel(s);
 }

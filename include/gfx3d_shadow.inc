@@ -128,12 +128,29 @@ inline void gfx3dApplyShadow(std::string& s) {
         "    \"precision mediump float;\\n\"\n"
         "    \"uniform sampler2D uTex;\\n\"\n"
         "    \"uniform float uTexOn;\\n\"\n");
-    all("    \"  gl_FragColor = vec4(c, 1.0);\\n\"\n",
-        std::string(dark) + shade2 +
-        "    \"  gl_FragColor = vec4(c, 1.0);\\n\"\n");
-    all("    \"  fragColor = vec4(c, 1.0);\\n\"\n",
-        std::string(dark) + shade1 +
-        "    \"  fragColor = vec4(c, 1.0);\\n\"\n");
+    // Ahead of the fog, when there is one: a shadow darkens the surface, and
+    // the fog then lies over it as over anything else. Darkened after, a
+    // surface the fog had swallowed came back as a faint outline wherever its
+    // edge shadowed itself. The light's picture (uShadowOn < 0) is depth, not
+    // colour, so the fog leaves that alone.
+    auto before = [&](const std::string& tail, const std::string& block) {
+        const std::string fogHead = "    \"  if (uFogOn > 0.5) {\\n\"\n";
+        const std::string fogKeep = "    \"  if (uFogOn > 0.5 && uShadowOn > -0.5) {\\n\"\n";
+        size_t at = 0;
+        while ((at = s.find(tail, at)) != std::string::npos) {
+            const size_t mainAt = s.rfind("void main() {", at);
+            const size_t fogAt = s.rfind(fogHead, at);
+            if (fogAt != std::string::npos && mainAt != std::string::npos && fogAt > mainAt) {
+                s.replace(fogAt, fogHead.size(), block + fogKeep);
+                at += block.size() + fogKeep.size() - fogHead.size() + tail.size();
+            } else {
+                s.replace(at, tail.size(), block + tail);
+                at += block.size() + tail.size();
+            }
+        }
+    };
+    before("    \"  gl_FragColor = vec4(c, 1.0);\\n\"\n", std::string(dark) + shade2);
+    before("    \"  fragColor = vec4(c, 1.0);\\n\"\n", std::string(dark) + shade1);
 
     put("static void __nexa_g3_apply_camera(void) {\n",
         "static int __nexa_g3_shadow_on = 0;\n"

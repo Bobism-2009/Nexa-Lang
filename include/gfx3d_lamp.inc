@@ -551,3 +551,49 @@ static int __nexa_gfx3d_lamp_off(void) {
         "    __nexa_g3_lamp_batch();\n"
         "    glDrawArrays(__nexa_g3_prim ? NEXA_GL_LINES : NEXA_GL_TRIANGLES, 0, __nexa_g3_vn);\n");
 }
+
+// The default window's own lamp and glint programs. A fragment program
+// replaces fixed-function fog, so each applies gfx3d.fog itself, as the
+// shadow's receiver does: from gl_Fog, the state the fixed-function draws
+// read, and only while the fog is on. Without it a scene with the lamp or
+// the glint and no shadow came out unfogged.
+inline void gfx3dLegacyProgFog(std::string& s) {
+    if (s.find("static int __nexa_g3_fog_on = 0;") == std::string::npos) return;
+    const char* makes[2] = { "static void __nexa_g3_lamp_make(void) {\n", "static void __nexa_g3_glint_make(void) {\n" };
+    const char* binds[2] = { "    if (!recv) { use(prog); __nexa_g3_lamp_bound = 1; }\n",
+                             "    if (!held) { use(prog); __nexa_g3_glint_bound = 1; }\n" };
+    for (int i = 0; i < 2; i++) {
+        const size_t a = s.find(makes[i]);
+        if (a == std::string::npos) continue;
+        const size_t e = s.find("    auto stage = ", a);
+        if (e == std::string::npos) continue;
+        std::string text = s.substr(a, e - a);
+        auto edit = [&](const std::string& from, const std::string& to) -> bool {
+            const size_t p = text.find(from);
+            if (p == std::string::npos) return false;
+            text.replace(p, from.size(), to);
+            return true;
+        };
+        if (text.find("gl_FogFragCoord") != std::string::npos) continue;
+        const bool ok =
+            edit("        \"  vLampPos = (gl_ModelViewMatrix * gl_Vertex).xyz;\\n\"\n",
+                 "        \"  vLampPos = (gl_ModelViewMatrix * gl_Vertex).xyz;\\n\"\n"
+                 "        \"  gl_FogFragCoord = abs(vLampPos.z);\\n\"\n") &&
+            edit("    const char* fs =\n        \"#version 120\\n\"\n",
+                 "    const char* fs =\n        \"#version 120\\n\"\n        \"uniform float uFogOn;\\n\"\n") &&
+            edit("        \"  gl_FragColor = vec4(c, 1.0);\\n\"\n",
+                 "        \"  if (uFogOn > 0.5) c = mix(gl_Fog.color.rgb, c, clamp((gl_Fog.end - gl_FogFragCoord) * gl_Fog.scale, 0.0, 1.0));\\n\"\n"
+                 "        \"  gl_FragColor = vec4(c, 1.0);\\n\"\n");
+        if (!ok) continue;
+        s.replace(a, e - a, text);
+        const std::string bind = binds[i];
+        const size_t b = s.find(bind);
+        if (b == std::string::npos) continue;
+        s.replace(b, bind.size(),
+            bind.substr(0, bind.size() - 3) +
+            "\n        static int uf = -2;\n"
+            "        if (uf == -2) uf = loc ? loc(prog, \"uFogOn\") : -1;\n"
+            "        if (u1f && uf >= 0) u1f(uf, __nexa_g3_fog_on ? 1.0f : 0.0f);\n"
+            "    }\n");
+    }
+}

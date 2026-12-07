@@ -297,7 +297,7 @@ fn main() {
 }
 ' > "$WORK/nofog.nxa"
 if "$NEXAC" "$WORK/nofog.nxa" --source "$WORK/nofog.cpp" > /dev/null 2>&1; then
-    if grep -qE 'glFogf|__nexa_gfx3d_fog|vEye' "$WORK/nofog.cpp"; then
+    if grep -qE 'glFogf|__nexa_gfx3d_fog|vEye|__nexa_vk_fog|__nexa_fog_spv' "$WORK/nofog.cpp"; then
         echo "FAIL fog slicing: fog is in a program that never asks"
         fails=$((fails + 1))
     fi
@@ -312,7 +312,7 @@ fn main() {
 }
 ' > "$WORK/yesfog.nxa"
 if "$NEXAC" "$WORK/yesfog.nxa" --source "$WORK/yesfog.cpp" > /dev/null 2>&1; then
-    for sym in '__nexa_gfx3d_fog' 'glFogf' 'vEye' 'uFogOn'; do
+    for sym in '__nexa_gfx3d_fog' 'glFogf' 'vEye' 'uFogOn' '__nexa_vk_fog_pass' '__nexa_fog_spvz'; do
         if ! grep -q "$sym" "$WORK/yesfog.cpp"; then
             echo "FAIL fog slicing: no $sym in a program that asks"
             fails=$((fails + 1))
@@ -511,7 +511,7 @@ fn main() {
 }
 ' > "$WORK/noglint.nxa"
 if "$NEXAC" "$WORK/noglint.nxa" --source "$WORK/noglint.cpp" > /dev/null 2>&1; then
-    if grep -qE '__nexa_gfx3d_glint|uGlint|__nexa_g3_glint_on' "$WORK/noglint.cpp"; then
+    if grep -qE '__nexa_gfx3d_glint|uGlint|__nexa_g3_glint_on|uGlLv|aGlN|__nexa_g3_glpx|gl_gnrm' "$WORK/noglint.cpp"; then
         echo "FAIL glint slicing: a glint is in a program that never asks"
         fails=$((fails + 1))
     fi
@@ -544,12 +544,34 @@ fn main() {
 }
 ' > "$WORK/yesglint.nxa"
 if "$NEXAC" "$WORK/yesglint.nxa" --source "$WORK/yesglint.cpp" > /dev/null 2>&1; then
-    for sym in '__nexa_gfx3d_glint' 'uGlint' 'pow(snh, 256.0)'; do
-        if ! grep -q "$sym" "$WORK/yesglint.cpp"; then
+    # OpenGL 3.3 and WebGL work it out a pixel at a time too, from the
+    # mesh's normals or the face's own.
+    # (WebGL's half is in a --wasm build, checked there.)
+    for sym in '__nexa_gfx3d_glint' 'uGlint' 'pow(snh, 256.0)' 'uGlLv' 'in vec3 aGlN;' \
+               'cross(dFdx(vGlW), dFdy(vGlW))' '__nexa_g3_glpx_use33(&m, M, cut);' \
+               '__nexa_g3_glpx_off33();' 'glUniformMatrix3fv'; do
+        if ! grep -qF "$sym" "$WORK/yesglint.cpp"; then
             echo "FAIL glint slicing: no $sym in a program that asks"
             fails=$((fails + 1))
         fi
     done
+    if "$NEXAC" "$WORK/yesglint.nxa" --wasm --source "$WORK/yesglint_web.cpp" > /dev/null 2>&1; then
+        for sym in 'attribute vec3 aGlN;' 'GL_OES_standard_derivatives' '__nexa_g3_glpx_use_gl(&m, M,' \
+                   '__nexa_g3_glpx_off_gl();' 'void glUniformMatrix3fv('; do
+            if ! grep -qF "$sym" "$WORK/yesglint_web.cpp"; then
+                echo "FAIL glint slicing: no $sym in a browser program that asks"
+                fails=$((fails + 1))
+            fi
+        done
+    else
+        echo "FAIL glint slicing: NexaC could not transpile for the browser"
+        fails=$((fails + 1))
+    fi
+    # Without a lamp, no lamp highlight in the shared shader.
+    if grep -qF 'uniform vec3 uGlLamp;' "$WORK/yesglint.cpp"; then
+        echo "FAIL glint slicing: the lamp's highlight is in a glint with no lamp"
+        fails=$((fails + 1))
+    fi
 else
     echo "FAIL glint slicing: NexaC could not transpile"
     fails=$((fails + 1))
@@ -594,6 +616,53 @@ if "$NEXAC" "$WORK/glintlamp.nxa" --source "$WORK/glintlamp.cpp" > /dev/null 2>&
     fi
 else
     echo "FAIL glint slicing: NexaC could not transpile glint, lamp and shadow"
+    fails=$((fails + 1))
+fi
+# The lamp's highlight joins the shared shader with the lamp. On the default
+# window the lamp's and the glint's own programs replace fixed-function fog,
+# so each applies gfx3d.fog itself; with a shadow too, the fog in the shared
+# shader waits for the darken and stays out of the light's depth picture.
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.fog(150, 170, 200, 4.0, 16.0);
+    gfx3d.lamp(0, 1, 0, 4, 255, 200, 140);
+    gfx3d.glint();
+    gfx3d.open("t", 320, 240);
+}
+' > "$WORK/glintfog.nxa"
+if "$NEXAC" "$WORK/glintfog.nxa" --source "$WORK/glintfog.cpp" > /dev/null 2>&1; then
+    for sym in 'uniform vec3 uGlLamp;' 'gl_FogFragCoord = abs(vLampPos.z);' 'static int uf = -2;'; do
+        if ! grep -qF "$sym" "$WORK/glintfog.cpp"; then
+            echo "FAIL glint slicing: no $sym in glint, lamp and fog"
+            fails=$((fails + 1))
+        fi
+    done
+    if [ "$(grep -cF 'gl_FogFragCoord = abs(vLampPos.z);' "$WORK/glintfog.cpp")" != 2 ]; then
+        echo "FAIL glint slicing: the lamp's and the glint's programs are not both fogged"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL glint slicing: NexaC could not transpile glint, lamp and fog"
+    fails=$((fails + 1))
+fi
+printf '#include <std/gfx3d>
+fn main() {
+    gfx3d.fog(150, 170, 200, 4.0, 16.0);
+    gfx3d.shadow();
+    gfx3d.open("t", 320, 240);
+}
+' > "$WORK/fogshadow.nxa"
+if "$NEXAC" "$WORK/fogshadow.nxa" --source "$WORK/fogshadow.cpp" > /dev/null 2>&1; then
+    if ! awk '
+        /c \*= mix\(1\.0, 0\.42, w\)/ { if (!seen) dark = NR }
+        /if \(uFogOn > 0\.5 && uShadowOn > -0\.5\)/ { seen = 1; if (!dark || dark > NR) bad = 1 }
+        END { exit (bad || !seen) ? 1 : 0 }
+    ' "$WORK/fogshadow.cpp"; then
+        echo "FAIL fog slicing: the shadow's darken is not ahead of the fog in the shared shader"
+        fails=$((fails + 1))
+    fi
+else
+    echo "FAIL fog slicing: NexaC could not transpile fog and shadow"
     fails=$((fails + 1))
 fi
 
