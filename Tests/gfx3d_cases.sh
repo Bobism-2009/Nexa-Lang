@@ -669,6 +669,11 @@ look_case "all four" '    gfx3d.bloom(); gfx3d.rays(); gfx3d.exposure(130); gfx3
 # the Vulkan passes and their SPIR-V. A program with no effect carries none.
 look_case "post kit" '    gfx3d.bloom();' '__nexa_g3p_run __nexa_g3p_quad __nexa_vk_post __nexa_pp_spvz' ''
 look_case "no post kit" '    gfx3d.shadow();' '__nexa_g3_shadow_recv' '__nexa_g3p_|__nexa_vk_post|__nexa_VkPP|__nexa_pp_spvz'
+# A shape wearing a texture takes its glint as a second, added draw: with Vulkan's
+# additive pipelines (bracketed in nexa_vk14.hpp, brackets never shipped). A program
+# with no glint carries none of it; one with glint carries no bracket.
+look_case "glint over textures" '    gfx3d.glint();' '__nexa_g3_glint_over __nexa_g3_mesh_submit_raw' 'nexa:vkglint'
+look_case "no glint" '    gfx3d.lamp(0, 1, 0, 4);' '__nexa_g3_lamp_on' '__nexa_g3_glint_over|__nexa_g3_mesh_submit_raw|pipeAddTri|set_add|nexa:vkglint'
 # A texture repeated by world size is a slice of its own: gfx3d.use(t) carries
 # none of it, gfx3d.use(t, size) carries the scaling and the call.
 look_case "use plain" '    let t = gfx3d.texture("a.png");

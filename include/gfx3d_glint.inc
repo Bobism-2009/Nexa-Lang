@@ -189,9 +189,9 @@ static void __nexa_g3_glint_world(const float* M, float x, float y, float z,
     *oz = M[2] * nx + M[6] * ny + M[10] * nz;
 }
 
-static void __nexa_g3_glint_pack(float* v, int stride, int col, int n,
-                                 const float* pos, const float* nrm, const float* M, int two) {
-    if (!__nexa_g3_glint_on || __nexa_g3_tex_cur || !v || !pos || n <= 0) return;
+static void __nexa_g3_glint_pack_all(float* v, int stride, int col, int n,
+                                     const float* pos, const float* nrm, const float* M, int two) {
+    if (!__nexa_g3_glint_on || !v || !pos || n <= 0) return;
     for (int i = 0; i < n; i++) {
         float nx = nrm ? nrm[i * 3] : 0.0f;
         float ny = nrm ? nrm[i * 3 + 1] : 1.0f;
@@ -201,6 +201,14 @@ static void __nexa_g3_glint_pack(float* v, int stride, int col, int n,
                               nx, ny, nz, &wx, &wy, &wz, &ox, &oy, &oz);
         __nexa_g3_glint_one(v + i * stride + col, wx, wy, wz, ox, oy, oz, two);
     }
+}
+
+// A shape wearing a texture is multiplied by its colour, so its highlight is not
+// packed into it (it would only tint the texture): __nexa_g3_glint_over adds it on top.
+static void __nexa_g3_glint_pack(float* v, int stride, int col, int n,
+                                 const float* pos, const float* nrm, const float* M, int two) {
+    if (__nexa_g3_tex_cur) return;
+    __nexa_g3_glint_pack_all(v, stride, col, n, pos, nrm, M, two);
 }
 
 static void __nexa_g3_glint_batch(void) {
@@ -408,7 +416,124 @@ static int __nexa_gfx3d_glint(void) {
     __nexa_gfx3d_glint_set(255);
     return 1;
 }
+
+// The highlight on a shape wearing a texture. The texture is multiplied by the shape's
+// colour, so a highlight packed into that colour would only tint it; instead the shape is
+// drawn a second time, untextured, coloured with its highlight alone, and added on top of
+// itself (at its own depth, the depth buffer left as it is). The second draw is the
+// renderer's own way of drawing a plain shape, so it is shadowed and fogged as one is --
+// with the fog colour black, so fog fades the highlight instead of adding fog again --
+// and lit by nothing else: the sun's light is in the colour, and the lamp's and the
+// highlight's own are turned off for it. A cutout texture (leaves, a fence) is left alone.
+static __nexa_G3Mesh::Lit __nexa_g3_glint_ovl;
+static int __nexa_g3_glint_inside = 0;
+#if defined(NEXA_WASM)
+extern "C" {
+void glDepthFunc(__nexa_GLenum);
+void glDepthMask(unsigned char);
+}
+#endif
+
+static void __nexa_g3_glint_add(int on) {
+#if defined(NEXA_WASM)
+    if (on) {
+        glEnable(NEXA_GL_BLEND);
+        glBlendFunc(1u, 1u);
+        glDepthFunc(0x0203u);
+        glDepthMask(0);
+    } else {
+        glDepthMask(1);
+        glDepthFunc(0x0201u);
+        glDisable(NEXA_GL_BLEND);
+    }
+#else
+#if defined(_WIN32)
+    if (__nexa_g3.vulkan) { nexa_vk14::set_add(on); return; }
+#endif
+    typedef void (NEXA_GLAPI *DF)(unsigned int);
+    typedef void (NEXA_GLAPI *DM)(unsigned char);
+    static DF df = nullptr;
+    static DM dm = nullptr;
+    static int got = 0;
+    if (!got) {
+        df = (DF)__nexa_g3_glproc("glDepthFunc");
+        dm = (DM)__nexa_g3_glproc("glDepthMask");
+        got = 1;
+    }
+    if (!__nexa_gl.Enable || !__nexa_gl.Disable || !__nexa_gl.BlendFunc) return;
+    if (on) {
+        __nexa_gl.Enable(NEXA_GL_BLEND);
+        __nexa_gl.BlendFunc(1u, 1u);
+        if (df) df(0x0203u);
+        if (dm) dm(0);
+    } else {
+        if (dm) dm(1);
+        if (df) df(0x0201u);
+        __nexa_gl.Disable(NEXA_GL_BLEND);
+    }
+#endif
+}
+
+static void __nexa_g3_glint_over(__nexa_G3Mesh& m, const float* M) {
+    if (__nexa_g3_glint_inside || !__nexa_g3_glint_on || __nexa_g3_glint <= 0.0f) return;
+    const int tex = __nexa_g3_tex_cur;
+    const size_t n = m.pos.size() / 3;
+    if (tex <= 0 || (size_t)tex >= __nexa_g3_texs.size() || __nexa_g3_texs[(size_t)tex].cutout ||
+        n == 0 || m.uv.size() < n * 2) return;
+#if !defined(NEXA_WASM)
+    if (!__nexa_g3.vulkan && !__nexa_gl.loaded) return;
+#endif
+    __nexa_G3Mesh::Lit& L = __nexa_g3_glint_ovl;
+    L.col.assign(n * 3, 0.0f);
+    __nexa_g3_glint_pack_all(L.col.data(), 3, 0, (int)n, m.pos.data(),
+                             m.nrm.empty() ? nullptr : m.nrm.data(), M, m.two_sided);
+    float most = 0.0f;
+    for (float c : L.col) if (c > most) most = c;
+    if (most < 1.0f / 512.0f) return;  // no highlight on it from here
+    L.gl_stale = 1;
+    const float glint = __nexa_g3_glint;
+    /*NEXA_GLINT_OV_SAVE*/
+    __nexa_g3_glint = 0.0f;
+    __nexa_g3_tex_cur = 0;
+    __nexa_g3_glint_inside = 1;
+    __nexa_g3_glint_add(1);
+    __nexa_g3_mesh_submit_raw(m, L, M);
+    __nexa_g3_glint_add(0);
+    __nexa_g3_glint_inside = 0;
+    __nexa_g3_tex_cur = tex;
+    __nexa_g3_glint = glint;
+    /*NEXA_GLINT_OV_BACK*/
+}
 )NEXA_GLINT");
+
+    // What the second draw turns off, and puts back: the fog's colour and the lamp,
+    // in a program that has them.
+    {
+        std::string save, back;
+        if (s.find("__nexa_g3_fog_r") != std::string::npos) {
+            save += "const float fr = __nexa_g3_fog_r, fg = __nexa_g3_fog_g, fb = __nexa_g3_fog_b;\n"
+                    "    __nexa_g3_fog_r = __nexa_g3_fog_g = __nexa_g3_fog_b = 0.0f;\n    ";
+            back += "__nexa_g3_fog_r = fr; __nexa_g3_fog_g = fg; __nexa_g3_fog_b = fb;\n    ";
+        }
+        if (s.find("__nexa_g3_lamp_on") != std::string::npos) {
+            save += "const int lamp = __nexa_g3_lamp_on;\n    __nexa_g3_lamp_on = 0;\n    ";
+            back += "__nexa_g3_lamp_on = lamp;\n    ";
+        }
+        put("/*NEXA_GLINT_OV_SAVE*/", save);
+        put("/*NEXA_GLINT_OV_BACK*/", back);
+    }
+    // Every shape drawn whole goes through __nexa_g3_mesh_submit: what it drew is
+    // followed by its highlight.
+    all("static int __nexa_g3_mesh_submit(__nexa_G3Mesh& m, __nexa_G3Mesh::Lit& L, const float* M) {\n",
+        "static int __nexa_g3_mesh_submit_raw(__nexa_G3Mesh& m, __nexa_G3Mesh::Lit& L, const float* M);\n"
+        "static void __nexa_g3_glint_over(__nexa_G3Mesh& m, const float* M);\n"
+        "static int __nexa_g3_mesh_submit(__nexa_G3Mesh& m, __nexa_G3Mesh::Lit& L, const float* M) {\n"
+        "    const int ok = __nexa_g3_mesh_submit_raw(m, L, M);\n"
+        "    if (ok) __nexa_g3_glint_over(m, M);\n"
+        "    return ok;\n"
+        "}\n"
+        "\n"
+        "static int __nexa_g3_mesh_submit_raw(__nexa_G3Mesh& m, __nexa_G3Mesh::Lit& L, const float* M) {\n");
 
     if (s.find("__nexa_g3_lamp_on") != std::string::npos) {
         const std::string mark = "/*NEXA_GLINT_LAMP*/";

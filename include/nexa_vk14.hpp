@@ -45,6 +45,10 @@ struct Dev {
     uint64_t layout = 0;
     uint64_t layoutOv = 0;
     uint64_t pipeTri = 0, pipeTwo = 0, pipeLine = 0, pipeOv = 0;
+// [nexa:vkglint-begin]
+    uint64_t pipeAddTri = 0, pipeAddTwo = 0;  // pipeTri / pipeTwo, added on top
+    int addOn = 0;                            // draw() uses them
+// [nexa:vkglint-end]
 // [nexa:vkshader-begin]
     // gfx3d.shader: the author's own SPIR-V, built into the same three
     // pipelines the built-in shader has -- triangles, two-sided triangles and
@@ -288,6 +292,14 @@ inline int make_pipe(Dev& d, uint64_t vs, uint64_t fs, uint32_t topology, uint32
 
     struct BA { uint32_t en, srcC, dstC, opC, srcA, dstA, opA, mask; } ba{};
     ba.en = blend ? 1u : 0u; ba.srcC = 6; ba.dstC = 7; ba.srcA = 6; ba.dstA = 7; ba.mask = 0xF;
+// [nexa:vkglint-begin]
+    // blend 2: added on top (ONE, ONE) of what is already there, at the same depth
+    // and without writing it -- gfx3d.glint's highlight over a textured shape.
+    if (blend == 2) {
+        ba.srcC = 1; ba.dstC = 1; ba.srcA = 0; ba.dstA = 1;
+        ds.write = 0; ds.cmp = 3;
+    }
+// [nexa:vkglint-end]
 
     struct CB { uint32_t sType; const void* pNext; uint32_t flags; uint32_t logicEn; uint32_t logicOp; uint32_t ac; const BA* a; float c[4]; } cb{};
     cb.sType = 26; cb.ac = 1; cb.a = &ba;
@@ -464,6 +476,12 @@ inline int rebuild_swapchain(Dev& d, int wantW, int wantH) {
     if (!make_pipe(d, d.shVs, d.shFs, 3, 0, 1, 0, d.pass, 24, 0, d.layout, &d.pipeTwo)) return 0;
     if (!make_pipe(d, d.shVs, d.shFs, 1, 0, 1, 0, d.pass, 24, 0, d.layout, &d.pipeLine)) return 0;
     if (!make_pipe(d, d.shOvVs, d.shOvFs, 3, 0, 0, 1, d.passOv, 16, 1, d.layoutOv, &d.pipeOv)) return 0;
+// [nexa:vkglint-begin]
+    if (d.pipeAddTri) { d.DestroyPipeline(d.device, d.pipeAddTri, nullptr); d.pipeAddTri = 0; }
+    if (d.pipeAddTwo) { d.DestroyPipeline(d.device, d.pipeAddTwo, nullptr); d.pipeAddTwo = 0; }
+    if (!make_pipe(d, d.shVs, d.shFs, 3, 2, 1, 2, d.pass, 24, 0, d.layout, &d.pipeAddTri)) return 0;
+    if (!make_pipe(d, d.shVs, d.shFs, 3, 0, 1, 2, d.pass, 24, 0, d.layout, &d.pipeAddTwo)) return 0;
+// [nexa:vkglint-end]
 // [nexa:vkshader-begin]
     // A custom shader's pipelines belong to the render pass as much as the
     // built-in ones do, so a resize rebuilds them alongside.
@@ -628,6 +646,10 @@ inline void shutdown() {
     if (d.pipeTwo && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeTwo, nullptr);
     if (d.pipeLine && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeLine, nullptr);
     if (d.pipeOv && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeOv, nullptr);
+// [nexa:vkglint-begin]
+    if (d.pipeAddTri && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeAddTri, nullptr);
+    if (d.pipeAddTwo && d.DestroyPipeline) d.DestroyPipeline(d.device, d.pipeAddTwo, nullptr);
+// [nexa:vkglint-end]
     if (d.layout && d.DestroyPipelineLayout) d.DestroyPipelineLayout(d.device, d.layout, nullptr);
     if (d.layoutOv && d.DestroyPipelineLayout) d.DestroyPipelineLayout(d.device, d.layoutOv, nullptr);
     if (d.pass && d.DestroyRenderPass) d.DestroyRenderPass(d.device, d.pass, nullptr);
@@ -1036,6 +1058,10 @@ inline void draw(const float* xyzrgb, int nvert, int lines, int twoSided, const 
 // [nexa:novkshader-begin]
     uint64_t pipe = lines ? d.pipeLine : (twoSided ? d.pipeTwo : d.pipeTri);
 // [nexa:novkshader-end]
+// [nexa:vkglint-begin]
+    if (d.addOn && !lines) pipe = twoSided ? d.pipeAddTwo : d.pipeAddTri;
+    if (!pipe) return;
+// [nexa:vkglint-end]
     d.CmdBindPipeline(d.cmd, 0, pipe);
 // [nexa:vkshader-begin]
     // Both stages, because the range covers both; the user block only when
@@ -1128,6 +1154,10 @@ inline void draw(const float* xyzrgb, int nvert, int lines, int twoSided, const 
     detail::draw(xyzrgb, nvert, lines, twoSided, mvp);
 }
 inline void set_overlay(const void* bgra, int w, int h) { detail::set_overlay(bgra, w, h); }
+// [nexa:vkglint-begin]
+// draw() adds what it draws on top of the frame (1) or draws it as usual (0).
+inline void set_add(int on) { detail::dev().addOn = on ? 1 : 0; }
+// [nexa:vkglint-end]
 // [nexa:vkshader-begin]
 // gfx3d.shader. The words are SPIR-V already, so these only build the
 // pipelines and choose which of them a mesh is drawn with.

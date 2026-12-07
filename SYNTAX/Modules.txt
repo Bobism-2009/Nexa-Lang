@@ -1641,8 +1641,11 @@ ARGUMENT TYPES
                                    1. A flat face stays mostly flat: the
                                    highlight is only a few degrees wide, so a
                                    face lights up only where it aims the bounce
-                                   at you. Lines are left alone, and so is a
-                                   shape wearing a texture
+                                   at you. Lines are left alone. A shape
+                                   wearing a texture gets its highlight added
+                                   on top of the picture, worked out at each
+                                   corner; a texture with see-through holes
+                                   is left alone
   gfx3d.glint(level)             - how strong that highlight is, from 0 to 255.
                                    0 turns it off and answers 0. The sun's
                                    highlight is part of the sun, so a shadow

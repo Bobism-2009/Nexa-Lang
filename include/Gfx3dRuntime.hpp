@@ -659,6 +659,17 @@ static double __nexa_g3_now_ms(void) {
     gfx3dApplyLook(s, rays, grade);
     gfx3dApplyPost(s, bloom, rays, grade);
     if (relief) gfx3dApplyRelief(s);
+    // Vulkan's additive pipelines, bracketed in nexa_vk14.hpp, are gfx3d.glint's: a program
+    // that never calls it loses them, one that does loses only the brackets.
+    for (;;) {
+        const size_t from = s.find(glint ? "// [nexa:vkglint-" : "// [nexa:vkglint-begin]");
+        if (from == std::string::npos) break;
+        size_t to = glint ? from : s.find("// [nexa:vkglint-end]", from);
+        if (to == std::string::npos) break;
+        size_t end = s.find('\n', to);
+        end = (end == std::string::npos) ? s.size() : end + 1;
+        s.erase(from, end - from);
+    }
     return s;
 }
 
