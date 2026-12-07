@@ -238,7 +238,26 @@ static int doBuild(const std::string& dir) {
     // One build of the program, a library or a target: skipped when its record
     // in .nexa/build says nothing it is made from has changed.
     const fs::path records = base / ".nexa" / "build";
-    const std::string settings = "x11=" + manifest.x11;
+    std::string settings = "x11=" + manifest.x11;
+    // Asset folders: a file added or taken away has no stamp to change, so the
+    // list of them is part of the key. Only the browser builds embed them, but
+    // a key that is a little too careful costs one extra build, not a stale one.
+    if (!manifest.assets.empty()) {
+        std::error_code aec;
+        settings += "\nassets=";
+        for (const std::string& a : manifest.assets) {
+            const fs::path p = base / a;
+            settings += a + ";";
+            if (fs::is_directory(p, aec)) {
+                std::vector<std::string> names;
+                for (fs::recursive_directory_iterator it(p, aec), end; !aec && it != end; it.increment(aec)) {
+                    if (it->is_regular_file(aec)) names.push_back(it->path().lexically_relative(base).generic_string());
+                }
+                std::sort(names.begin(), names.end());
+                for (const std::string& n : names) settings += n + ";";
+            }
+        }
+    }
     auto step = [&](const std::string& args, const std::string& label) -> int {
         const std::string key = nexaBuildKey(args, settings);
         const fs::path record = records / nexaBuildRecordName(args);
@@ -941,6 +960,10 @@ static bool nexaEnsureHostTool(const std::string& cmd, const char* wingetId, con
 // Empty is unset. Read on every platform, so a typo is an error on the machine
 // the author is sitting at rather than only on Linux.
 static std::string nexaProjectX11;
+// "assets": files and folders a browser build carries inside it, as written in
+// the manifest (relative to it), and the directory the manifest is in.
+static std::vector<std::string> nexaProjectAssets;
+static std::string nexaProjectDir;
 
 // The manifest covering a source file: nexapkg.json in its directory, or in
 // the nearest parent that has one. A file built outside any project finds
@@ -953,7 +976,11 @@ static void nexaLoadProjectSettings(const std::string& sourceFile) {
         fs::path candidate = dir / "nexapkg.json";
         if (fs::exists(candidate, ec)) {
             nexa::pkg::Manifest m;
-            if (nexa::pkg::readManifest(candidate, m)) nexaProjectX11 = m.x11;
+            if (nexa::pkg::readManifest(candidate, m)) {
+                nexaProjectX11 = m.x11;
+                nexaProjectAssets = m.assets;
+                nexaProjectDir = dir.string();
+            }
             return;
         }
         fs::path parent = dir.parent_path();
@@ -965,11 +992,72 @@ static void nexaLoadProjectSettings(const std::string& sourceFile) {
 // Said plainly and early, because the alternative is a link that silently did
 // something other than what the project asked for.
 static bool nexaCheckProjectSettings() {
+    namespace fs = std::filesystem;
+    for (const std::string& a : nexaProjectAssets) {
+        // An asset is found in the page at the path it has in the project, so it
+        // has to have one: inside the project, written relative to the manifest.
+        const fs::path p(a);
+        bool up = false;
+        for (const fs::path& part : p) if (part == "..") up = true;
+        if (p.is_absolute() || p.has_root_name() || up) {
+            std::cerr << "[Nexa] Error: nexapkg.json \"assets\" has \"" << a
+                      << "\"; an asset is a path inside the project, relative to nexapkg.json "
+                         "(the program reads it by that path)\n";
+            return false;
+        }
+        std::error_code ec;
+        if (!fs::exists(fs::path(nexaProjectDir) / p, ec)) {
+            std::cerr << "[Nexa] Error: nexapkg.json \"assets\" has \"" << a
+                      << "\", which is not there (looked in " << nexaProjectDir << ")\n";
+            return false;
+        }
+    }
     if (nexaProjectX11.empty() || nexaProjectX11 == "embed" || nexaProjectX11 == "system") return true;
     std::cerr << "[Nexa] Error: nexapkg.json \"x11\" is \"" << nexaProjectX11
               << "\"; it takes \"embed\" (NexaC's own X11 client, the default) or "
                  "\"system\" (the shared libX11)\n";
     return false;
+}
+
+// Every file the assets name, a folder walked, as absolute paths: what a
+// browser build is made from beside its sources, so changing one rebuilds it.
+static std::vector<std::string> nexaAssetFiles() {
+    namespace fs = std::filesystem;
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const std::string& a : nexaProjectAssets) {
+        const fs::path p = fs::path(nexaProjectDir) / a;
+        if (fs::is_directory(p, ec)) {
+            for (fs::recursive_directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file(ec)) out.push_back(it->path().string());
+            }
+        } else {
+            out.push_back(p.string());
+        }
+    }
+    return out;
+}
+
+// Emscripten's --embed-file for each asset, mounted at its path in the project.
+// The page's working directory is /, so the relative path the program uses on
+// disk names the same file there. A folder is embedded with everything in it.
+// '@' separates the file from where it goes, so one in a name is doubled.
+static std::string nexaAssetEmbedFlags() {
+    namespace fs = std::filesystem;
+    auto at = [](std::string s) {
+        std::string o;
+        for (char c : s) { o += c; if (c == '@') o += '@'; }
+        return o;
+    };
+    std::string flags;
+    for (const std::string& a : nexaProjectAssets) {
+        const std::string src = (fs::path(nexaProjectDir) / a).lexically_normal().generic_string();
+        std::string dst = fs::path(a).lexically_normal().generic_string();
+        while (!dst.empty() && dst.back() == '/') dst.pop_back();
+        if (dst.empty() || dst == ".") dst = "";
+        flags += " --embed-file \"" + at(src) + "@/" + at(dst) + "\"";
+    }
+    return flags;
 }
 
 // Whether every --link input is a COFF object of resources alone -- what windres makes
@@ -1878,7 +1966,8 @@ static std::string nexaWasmCompileCmd(
     bool singleFile,
     bool sleeps,
     bool closure,
-    const std::vector<std::string>& linkInputs
+    const std::vector<std::string>& linkInputs,
+    const std::string& assetFlags
 ) {
 #ifdef _WIN32
     std::string cmd = (tool.cxx.find(' ') != std::string::npos) ? ("\"" + tool.cxx + "\"") : tool.cxx;
@@ -1929,6 +2018,8 @@ static std::string nexaWasmCompileCmd(
         // is for when you are serving it anyway and want the .wasm cacheable
         // on its own.
         if (singleFile) cmd += " -sSINGLE_FILE=1";
+        // nexapkg.json "assets": the project's files, inside the module.
+        cmd += assetFlags;
     } else {
         cmd += " --target=wasm32-wasi";
         if (!tool.sysroot.empty()) {
@@ -3353,6 +3444,12 @@ int main(int argc, char* argv[]) {
                     exePath += (wasmTool.kind == WasmKind::Emscripten) ? ".js" : ".wasm";
                 }
             }
+            // -o out/app names a folder that may not be there yet (a fresh
+            // checkout of a project whose "output" is in one): the linker
+            // cannot make it, so NexaC does.
+            std::error_code mkEc;
+            const std::filesystem::path outDir = std::filesystem::path(exePath).parent_path();
+            if (!outDir.empty()) std::filesystem::create_directories(outDir, mkEc);
         }
         if (debugBuild) {
             // DWARF line entries name the file that was compiled, so a debugger can only show
@@ -3894,9 +3991,23 @@ int main(int argc, char* argv[]) {
             const std::string wasmOpt = (optimizeSize && !debugBuild) ? "-Oz" : opt;
             const bool closure = !debugBuild && !modules.hasInlineCpp() &&
                                  !modules.hasCppHeader() && linkInputs.empty();
+            // The page has no disk: the files nexapkg.json lists as assets go
+            // inside it. WASI has a disk of its own (the host lends it
+            // directories), so there they are read where they are.
+            std::string assetFlags;
+            if (!nexaProjectAssets.empty()) {
+                if (wasmTool.kind == WasmKind::Emscripten) {
+                    assetFlags = nexaAssetEmbedFlags();
+                    for (const std::string& a : nexaAssetFiles()) buildInputs.push_back(a);
+                } else {
+                    std::cout << "[Nexa] Note: the assets in nexapkg.json are not embedded in a WASI module; "
+                                 "give the host the directory (wasmtime --dir .)\n";
+                }
+            }
             std::string cmd = nexaWasmCompileCmd(wasmTool, cppPath, wasmOut, wasmOpt, noExceptions, noRtti,
                 linkHttp, modules.hasThread() && usage.thread,
-                linkGfx, linkGfx3d, singleFile, modules.hasTime() && usage.timeSleep, closure, linkInputs);
+                linkGfx, linkGfx3d, singleFile, modules.hasTime() && usage.timeSleep, closure, linkInputs,
+                assetFlags);
             int ret = std::system(cmd.c_str());
             // --small is -Oz, and -Oz is not always the smaller: it came out larger for one
             // program in twelve (by up to 5KB). The one-file build is made at -O2 too, quietly,
@@ -3907,7 +4018,8 @@ int main(int argc, char* argv[]) {
                 const std::string alt = ap.string();
                 std::string c2 = nexaWasmCompileCmd(wasmTool, cppPath, alt, "-O2", noExceptions, noRtti,
                     linkHttp, modules.hasThread() && usage.thread,
-                    linkGfx, linkGfx3d, singleFile, modules.hasTime() && usage.timeSleep, closure, linkInputs);
+                    linkGfx, linkGfx3d, singleFile, modules.hasTime() && usage.timeSleep, closure, linkInputs,
+                    assetFlags);
 #ifdef _WIN32
                 c2 += " >nul 2>&1";
 #else

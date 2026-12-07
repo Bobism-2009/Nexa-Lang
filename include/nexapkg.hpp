@@ -288,6 +288,13 @@ struct Manifest {
     // "nexapkg target list", plus "windows" and "wasm" which are built in.
     // The host build always happens, so it is not named here.
     std::vector<std::string> targets;
+    // assets -- files and folders, relative to the manifest, that a browser
+    // build (--wasm, or "wasm" in targets) carries inside it, at the same
+    // relative paths: file.read("data/level1.txt") and gfx3d.texture(
+    // "textures/stone.jpg") then find them in the page as they do on disk.
+    // A page has no disk to read; native builds read the real files and
+    // need nothing from this.
+    std::vector<std::string> assets;
     // Ordered include-path -> source (source may carry a trailing @ref).
     std::vector<std::pair<std::string, std::string>> deps;
 
@@ -388,6 +395,11 @@ static bool readManifest(const fs::path& path, Manifest& m) {
     m.output = topStringField(content, "output");
     m.x11 = topStringField(content, "x11");
     m.targets = topStringArray(content, "targets");
+    m.assets = topStringArray(content, "assets");
+    if (m.assets.empty()) {
+        const std::string one = topStringField(content, "assets");
+        if (!one.empty()) m.assets.push_back(one);
+    }
     readDlls(content, m);
 
     m.deps.clear();
@@ -426,6 +438,13 @@ static void writeManifest(const fs::path& path, const Manifest& m) {
         out << "  \"targets\": [";
         for (size_t k = 0; k < m.targets.size(); k++) {
             out << (k == 0 ? "" : ", ") << "\"" << jsonEscape(m.targets[k]) << "\"";
+        }
+        out << "],\n";
+    }
+    if (!m.assets.empty()) {
+        out << "  \"assets\": [";
+        for (size_t k = 0; k < m.assets.size(); k++) {
+            out << (k == 0 ? "" : ", ") << "\"" << jsonEscape(m.assets[k]) << "\"";
         }
         out << "],\n";
     }

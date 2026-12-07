@@ -134,6 +134,40 @@ else
     echo "FAIL uncaught: the build failed"; fails=$((fails + 1))
 fi
 
+# nexapkg.json "assets": a page has no disk, so the files a project lists are
+# baked into the module at the paths the program reads them by -- a folder with
+# everything below it, and a single file.
+mkdir -p "$WORK/as/data/sub"
+printf 'one\n' > "$WORK/as/data/a.txt"
+printf 'deep' > "$WORK/as/data/sub/b.txt"
+printf 'top\n' > "$WORK/as/top.txt"
+printf '{ "name": "as", "assets": ["data", "top.txt"] }\n' > "$WORK/as/nexapkg.json"
+cat > "$WORK/as/main.nxa" <<'EOF'
+#include <std/io>
+#include <std/file>
+fn main() {
+    io.println(file.read("data/a.txt").trim(), " ", file.read("data/sub/b.txt"), " ",
+               file.read("top.txt").trim(), " ", file.exists("main.nxa"), " ", len(file.list("data")));
+}
+EOF
+if "$NEXAC" "$WORK/as/main.nxa" --wasm -o "$WORK/as.js" > "$WORK/as.log" 2>&1 &&
+   [ "$(run as "$WORK/as.js" | tr -d '\r')" = "one deep top 0 2" ]; then
+    passes=$((passes + 1))
+else
+    echo "FAIL assets: files from nexapkg.json in the module"
+    { tail -3 "$WORK/as.log"; run as "$WORK/as.js"; } 2>&1 | head -5 | sed 's/^/  /'
+    fails=$((fails + 1))
+fi
+printf '{ "name": "as", "assets": ["../outside"] }\n' > "$WORK/as/nexapkg.json"
+if ! "$NEXAC" "$WORK/as/main.nxa" --wasm -o "$WORK/as2.js" > "$WORK/as2.log" 2>&1 &&
+   grep -q 'inside the project' "$WORK/as2.log"; then
+    passes=$((passes + 1))
+else
+    echo "FAIL assets: a path outside the project is refused"
+    tail -3 "$WORK/as2.log" | sed 's/^/  /'
+    fails=$((fails + 1))
+fi
+
 # --- browser ----------------------------------------------------------------
 # What node cannot run: std/http (the browser's fetch) and std/gfx input, in
 # headless Chrome through Tests/wasm_browser.mjs. NEXA_CHROME names a browser;

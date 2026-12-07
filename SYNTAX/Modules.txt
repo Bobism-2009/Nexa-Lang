@@ -2831,7 +2831,7 @@ PACKAGES (nexapkg)
 
   Files:
     nexapkg.json   - Manifest: { "name", "entry", "output", "dll", "dllOutput",
-                     "x11", "targets", "dependencies": { "include/path": "source" } }
+                     "x11", "targets", "assets", "dependencies": { "include/path": "source" } }
     dll / dllOutput - Optional. NexaC build also compiles that .nxa as a .dll (Windows),
                       .dylib (macOS), or .so (Linux), with names preserved for dll.call.
                       Named after the .nxa unless "dllOutput" names it:
@@ -2866,6 +2866,26 @@ PACKAGES (nexapkg)
                       A target that fails does not stop the rest -- a
                       multi-platform build is worth more when it reports all of
                       them at once -- but the build still exits non-zero.
+    assets          - Optional. Files and folders a browser build carries inside
+                      it. A page has no disk, so file.read, file.list, os.load,
+                      gfx.image and gfx3d.texture find nothing there -- unless
+                      the files are listed here:
+                        "assets": ["textures", "data/levels.txt"]
+                      Each is a path relative to nexapkg.json, and the program
+                      reads it by that same path ("textures/stone.jpg"), on disk
+                      natively and inside the page in the browser. A folder
+                      brings everything below it. A single path may be written
+                      without the list: "assets": "data".
+                      For --wasm and the "wasm" target, as Emscripten builds them;
+                      a WASI module reads the host's files instead (wasmtime --dir).
+                      Native builds read the real files and are not changed.
+                      The files are copied into the .js, so it grows by their
+                      size, plus Emscripten's file system: about 5KB more in a
+                      program that already reads files, 18KB in one that did not
+                      (hello world 6.6KB -> 24KB).
+                      Adding, editing or removing an asset rebuilds the project.
+                      An absolute path, one with "..", or one that is not there
+                      is an error.
     x11             - Optional, Linux only, and how a std/gfx or std/ui executable
                       gets Xlib. Build settings live in the manifest rather than
                       behind command-line options, so how a project is built
