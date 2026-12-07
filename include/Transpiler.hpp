@@ -4660,10 +4660,12 @@ private:
         for (size_t i = 0; i < p.children.size(); i++) {
             const std::string t = inferExprNexaType(p.children[i]);
             if (isPointerType(t) || t == "null") return false;
+            // A call that could raise or print holds back the arguments before it. A
+            // string method does neither (s.upper(), s.replace(...)), so it does not.
             std::function<void(const AstNode&)> v = [&](const AstNode& n) {
                 if (n.type == AstNode::Type::ExprTry) tried = true;
-                if (i > 0 && (n.type == AstNode::Type::FnCall || n.type == AstNode::Type::ExprCall ||
-                              n.type == AstNode::Type::StrMethod)) {
+                if (i > 0 && (callMayRaise(n) || n.type == AstNode::Type::FnCall ||
+                              n.type == AstNode::Type::ExprCall)) {
                     raises = true;
                 }
                 for (const AstNode& c : n.children) v(c);
@@ -5870,8 +5872,11 @@ private:
                     if (e.value == "any") return done(open + setup + loop + " { if (__f(__v[__i])) return true; } return false; })()");
                     if (e.value == "all") return done(open + setup + loop + " { if (!__f(__v[__i])) return false; } return true; })()");
                     if (e.value == "filter") {
-                        return done(open + setup + " " + nexaTypeToCpp(recvBare) + " __r;" + loop +
-                            " { if (__f(__v[__i])) __r.push_back(__v[__i]); } return __r; })()");
+                        // Made at the input's size, filled from the front and cut to what
+                        // was kept: one allocation, and no push_back growth path per type.
+                        // A compacting loop is not vectorized, so no __NEXA_NOVEC.
+                        return done(open + setup + " " + nexaTypeToCpp(recvBare) + " __r(__v.size()); size_t __k = 0;" + loop +
+                            " { if (__f(__v[__i])) __r[__k++] = __v[__i]; } __r.erase(__r.begin() + __k, __r.end()); return __r; })()");
                     }
                     // One result per element: made at its size and filled in, with no
                     // capacity test per element as push_back has.
