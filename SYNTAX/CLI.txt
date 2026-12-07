@@ -183,9 +183,11 @@ OPTIONS
             while they wait; on a thread they block, as natively. A
             program that keeps C++'s exceptions (inline_cpp, a C++
             header) catches them, and one nothing catches prints
-            "Uncaught error" and exits 1. A line printed without its
-            newline yet comes out as the program ends, after the error:
-            node and a page take output a line at a time.
+            "Uncaught error" and exits 1. stdout and stderr come out in
+            the order they were written. node and a page take output a
+            line at a time, so a line printed without its newline yet
+            is ended where the other stream cuts in ("x" then an error
+            shows as two lines, where a terminal shows one).
             std/http needs a browser (node has no XMLHttpRequest), and
             the server has to allow the page's origin (CORS).
             long and size_t are 64 bits, as everywhere (wasm32's own

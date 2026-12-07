@@ -108,10 +108,50 @@ else
     fails=$((fails + 1))
 fi
 
+# --- order ------------------------------------------------------------------
+# stdout and stderr come out in the order written. Each holds an unfinished line
+# on its own, so before NexaC's own JS (kNexaWasmOrderLib) a partial line waited
+# until the program ended. Without a filesystem (printChar) and with one (TTY).
+cat > "$WORK/ord.nxa" <<'EOF'
+#include <std/io>
+fn main() {
+    io.print("a1 ");
+    io.eprint("e1 ");
+    io.print("a2");
+    io.println(" a3");
+    io.eprintln("e2");
+    io.print("tail");
+}
+EOF
+cat > "$WORK/ordf.nxa" <<'EOF'
+#include <std/io>
+#include <std/file>
+fn main() {
+    file.write("o.txt", "hi");
+    io.print("read ");
+    io.print(file.read("o.txt"));
+    io.eprintln(" err");
+    io.print("tail");
+}
+EOF
+for o in "ord:a1 |e1 |a2 a3|e2|tail|" "ordf:read hi| err|tail|"; do
+    n=${o%%:*}; want=${o#*:}
+    if "$NEXAC" "$WORK/$n.nxa" --wasm -o "$WORK/$n.js" > "$WORK/$n.log" 2>&1 &&
+       ! grep -qi warning "$WORK/$n.log" &&
+       [ "$(run $n "$WORK/$n.js" | tr -d '\r' | tr '\n' '|')" = "$want" ]; then
+        passes=$((passes + 1))
+    else
+        echo "FAIL order ($n): stdout and stderr out of the order written"
+        grep -i warning "$WORK/$n.log" | head -2 | sed 's/^/  /'
+        run $n "$WORK/$n.js" 2>&1 | head -5 | sed 's/^/  /'
+        fails=$((fails + 1))
+    fi
+done
+
 # --- uncaught ---------------------------------------------------------------
 # Kept C++ exceptions: one nothing catches says so and the status is 1, and what
-# was printed is all there -- a line with no newline yet comes out as the program
-# ends, after the message, as with NexaC's own errors on wasm.
+# was printed is all there -- a line with no newline yet comes out before the
+# message, as a terminal shows it (on a line of its own: node takes lines).
 cp "$HERE/Lang/throw_header_text.hpp" "$WORK/"
 cat > "$WORK/un.nxa" <<'EOF'
 #include "throw_header_text.hpp"
@@ -123,7 +163,7 @@ fn main() {
 EOF
 if "$NEXAC" "$WORK/un.nxa" --wasm -o "$WORK/un.js" > "$WORK/un.log" 2>&1; then
     run un "$WORK/un.js" > "$WORK/un.out"; st=$?
-    if [ "$(tr -d '\r' < "$WORK/un.out" | tr '\n' '|')" = "Uncaught error: from std::string|partial |" ] && [ $st -eq 1 ]; then
+    if [ "$(tr -d '\r' < "$WORK/un.out" | tr '\n' '|')" = "partial |Uncaught error: from std::string|" ] && [ $st -eq 1 ]; then
         passes=$((passes + 1))
     else
         echo "FAIL uncaught: a C++ exception nothing catches (status $st)"

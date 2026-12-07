@@ -1951,6 +1951,53 @@ static std::string nexaRewriteToString(const std::string& cpp) {
     return out;
 }
 
+// node and a page take output a line at a time, and Emscripten holds each
+// stream's unfinished line on its own: `io.print("x")` and then an error left
+// "x" waiting until the program ended, so it came out after the error. This
+// keeps the order a terminal shows: a stream that is about to take a byte
+// first hands on what the other one holds. That costs a line break where the
+// held text was cut, but nothing is moved. Without a filesystem the lines are
+// held here, in place of printChar's buffers (Emscripten's are internal), and
+// the exit flush empties these; with one, in the two TTYs (TTY's own postset is
+// kept as it was). Only for a program that writes to stderr at all.
+static const char* kNexaWasmOrderLib = R"NEXA_JS(addToLibrary({
+#if SYSCALLS_REQUIRE_FILESYSTEM
+  $TTY__postset: () => {
+    addAtInit('TTY.init();');
+    addAtExit('TTY.shutdown();');
+    return '{var o=TTY.default_tty_ops,e=TTY.default_tty1_ops,po=o.put_char,pe=e.put_char,so,se;' +
+      'o.put_char=(t,v)=>{so=t;se&&se.output.length&&e.fsync(se);po(t,v)};' +
+      'e.put_char=(t,v)=>{se=t;so&&so.output.length&&o.fsync(so);pe(t,v)}}';
+  },
+#else
+  $nexaHeld: [null, [], []],
+  $flush_NO_FILESYSTEM__deps: ['$printChar', '$nexaHeld'],
+  $flush_NO_FILESYSTEM: () => {
+#if hasExportedSymbol('fflush')
+    _fflush(0);
+#endif
+    if (nexaHeld[1].length) printChar(1, 10);
+    if (nexaHeld[2].length) printChar(2, 10);
+  },
+  $printChar__internal: false,
+  $printChar__deps: ['$nexaHeld', '$UTF8ArrayToString'],
+  $printChar: (stream, curr) => {
+    var buffer = nexaHeld[stream], other = nexaHeld[3 - stream];
+    if (other.length) {
+      (stream === 1 ? err : out)(UTF8ArrayToString(other));
+      other.length = 0;
+    }
+    if (!curr || curr === 10) {
+      (stream === 1 ? out : err)(UTF8ArrayToString(buffer));
+      buffer.length = 0;
+    } else {
+      buffer.push(curr);
+    }
+  },
+#endif
+});
+)NEXA_JS";
+
 // Emscripten treats bare `-s` as a settings flag (not strip). Never reuse the native link line.
 static std::string nexaWasmCompileCmd(
     const WasmTool& tool,
@@ -1967,7 +2014,8 @@ static std::string nexaWasmCompileCmd(
     bool sleeps,
     bool closure,
     const std::vector<std::string>& linkInputs,
-    const std::string& assetFlags
+    const std::string& assetFlags,
+    const std::string& jsLib
 ) {
 #ifdef _WIN32
     std::string cmd = (tool.cxx.find(' ') != std::string::npos) ? ("\"" + tool.cxx + "\"") : tool.cxx;
@@ -2020,6 +2068,7 @@ static std::string nexaWasmCompileCmd(
         if (singleFile) cmd += " -sSINGLE_FILE=1";
         // nexapkg.json "assets": the project's files, inside the module.
         cmd += assetFlags;
+        if (!jsLib.empty()) cmd += " --js-library \"" + jsLib + "\"";
     } else {
         cmd += " --target=wasm32-wasi";
         if (!tool.sysroot.empty()) {
@@ -4011,10 +4060,18 @@ int main(int argc, char* argv[]) {
                                  "give the host the directory (wasmtime --dir .)\n";
                 }
             }
+            // A program that writes to stderr keeps its output in order (kNexaWasmOrderLib).
+            std::string orderLib;
+            if (wasmTool.kind == WasmKind::Emscripten && cpp.find("stderr") != std::string::npos) {
+                orderLib = cppPath + ".order.js";
+                std::ofstream lo(orderLib, std::ios::binary);
+                lo << kNexaWasmOrderLib;
+                if (!lo) orderLib.clear();
+            }
             std::string cmd = nexaWasmCompileCmd(wasmTool, cppPath, wasmOut, wasmOpt, noExceptions, noRtti,
                 linkHttp, modules.hasThread() && usage.thread,
                 linkGfx, linkGfx3d, singleFile, modules.hasTime() && usage.timeSleep, closure, linkInputs,
-                assetFlags);
+                assetFlags, orderLib);
             int ret = std::system(cmd.c_str());
             // --small is -Oz, and -Oz is not always the smaller: it came out larger for one
             // program in twelve (by up to 5KB). The one-file build is made at -O2 too, quietly,
@@ -4026,7 +4083,7 @@ int main(int argc, char* argv[]) {
                 std::string c2 = nexaWasmCompileCmd(wasmTool, cppPath, alt, "-O2", noExceptions, noRtti,
                     linkHttp, modules.hasThread() && usage.thread,
                     linkGfx, linkGfx3d, singleFile, modules.hasTime() && usage.timeSleep, closure, linkInputs,
-                    assetFlags);
+                    assetFlags, orderLib);
 #ifdef _WIN32
                 c2 += " >nul 2>&1";
 #else
@@ -4041,6 +4098,7 @@ int main(int argc, char* argv[]) {
                 std::filesystem::remove(alt, ec);
             }
             std::remove(cppPath.c_str());
+            if (!orderLib.empty()) std::remove(orderLib.c_str());
             if (ret != 0) {
                 std::cerr << "[Nexa] Compilation failed.\n";
                 return 1;
