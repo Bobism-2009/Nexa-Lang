@@ -1,0 +1,6 @@
+// A key with no colon before its value.
+#include <std/io>
+fn main() {
+    let m = {"a" 1};
+    io.println(len(m));
+}

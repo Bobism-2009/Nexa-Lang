@@ -868,6 +868,7 @@ public:
             if (needsCstddef) break;
         }
         bool needsMap = false;
+        bool needsMapLit = false;
         bool needsFunctional = false;
         bool needsFmt = false;
         bool needsDefer = false;
@@ -918,6 +919,11 @@ public:
                 if (n.value == "join") needsString = true;
             }
             if (n.type == AstNode::Type::ExprSlice) needsVector = true;
+            if (n.type == AstNode::Type::ExprMapLiteral) {
+                needsMap = true;
+                if (!n.children.empty()) needsMapLit = true;
+                for (const AstNode& c : n.children) if (exprProducesString(c)) needsString = true;
+            }
             // checkNeedsVector above only walks statement positions, so container uses
             // nested inside an expression (io.println(s.split(v)[0])) land here instead.
             if (n.type == AstNode::Type::ExprArrayLiteral || n.type == AstNode::Type::ExprArrayIndex ||
@@ -952,6 +958,14 @@ public:
             }
             if (n.type == AstNode::Type::Defer) needsDefer = true;
             for (const AstNode& c : n.children) checkNeedsContainers(c);
+            // Field and parameter defaults sit outside children: only a map literal
+            // there is looked for, so a program without one emits what it did.
+            std::function<bool(const AstNode&)> hasMapLit = [&](const AstNode& x) {
+                if (x.type == AstNode::Type::ExprMapLiteral) return true;
+                for (const AstNode& c : x.children) if (hasMapLit(c)) return true;
+                return false;
+            };
+            for (const AstNode& d : n.paramDefaults) if (hasMapLit(d)) checkNeedsContainers(d);
             if (n.type == AstNode::Type::MatchArm) for (const AstNode& d : n.paramDefaults) checkNeedsContainers(d);
         };
         for (const AstNode& node : ast_) checkNeedsContainers(node);
@@ -966,6 +980,13 @@ public:
         if (needsCstdlib && moduleCppIncludes.find("#include <cstdlib>\n") == std::string::npos) out << "#include <cstdlib>\n";
         if (needsCstddef && moduleCppIncludes.find("#include <cstddef>\n") == std::string::npos) out << "#include <cstddef>\n";
         if (!moduleCppIncludes.empty() || !inlineCppHoisted.empty() || needsString || needsVector || needsMap || needsFunctional || needsCstdlib || needsCstddef) out << "\n";
+        // {k: v, ...}: each pair goes in through operator[], the path m[k] = v already
+        // pulls in, so a literal adds no insert code of its own; a repeated key keeps
+        // its last value. Right after the includes: struct field defaults use it too.
+        if (needsMapLit) out << "template <class __K, class __V> struct __nexa_MapLit {\n"
+                                "    std::map<__K, __V> __m;\n"
+                                "    __nexa_MapLit&& operator()(__K __k, __V __v) && { __m[static_cast<__K&&>(__k)] = static_cast<__V&&>(__v); return static_cast<__nexa_MapLit&&>(*this); }\n"
+                                "};\n\n";
         if (needsString) out << "[[maybe_unused]] static std::string __nexa_f2s(double __v) { char __b[32]; std::snprintf(__b, sizeof(__b), \"%g\", __v); return std::string(__b); }\n\n";
         // xs.sort(): kSortRuntime, put in after the emit only if a call reached it.
         if (needsVector) out << kSortMarker;
@@ -4931,6 +4952,30 @@ private:
     // target whose `long` is 32-bit, anything that needs 64 bits and a sign -- `failing` is set
     // to the element to blame and `why` to the reason. checkSemantics turns that into a
     // [Nexa] Error naming the .nxa line, so codegen never emits the impossible vector.
+    // A map literal's type: the one it was written for (a let's type, a parameter,
+    // a return), else its keys' and values' own. Values that are all numbers, one
+    // of them a float, make a float map, as [1, 2.5] makes a float list. "" when
+    // there is nothing to go on: {} alone.
+    std::string mapLiteralNexaType(const AstNode& e) const {
+        const std::string want = emptySliceTypeOf(e);
+        if (nexaIsMapType(want)) return want;
+        if (e.children.size() < 2) return std::string();
+        auto plain = [&](const AstNode& c) {
+            std::string t = inferExprNexaType(c);
+            if (t.size() >= 9 && t.compare(0, 9, "arrayelt:") == 0) t = t.substr(9);
+            return t;
+        };
+        std::string k = plain(e.children[0]), v = plain(e.children[1]);
+        if (nexaIsNumericIntType(v)) {
+            for (size_t i = 3; i < e.children.size(); i += 2) {
+                const std::string t = plain(e.children[i]);
+                if (nexaIsFloatType(t)) { v = t; break; }
+                if (!nexaIsNumericIntType(t)) break;
+            }
+        }
+        return "map[" + k + "]" + v;
+    }
+
     std::string arrayLiteralElemNexaType(const AstNode& arr, const AstNode** failing = nullptr,
                                          std::string* why = nullptr) const {
         if (failing) *failing = nullptr;
@@ -5330,6 +5375,8 @@ private:
                 const std::string want = emptySliceTypeOf(e);
                 return want.empty() ? std::string("[]int") : want;
             }
+            case AstNode::Type::ExprMapLiteral:
+                return mapLiteralNexaType(e);
             case AstNode::Type::ExprArrayIndex: {
                 if (e.children.size() < 2) {
                     std::string baseT = lookupNexaDecl(e.value);
@@ -6483,6 +6530,15 @@ private:
     // ("" when unknown); `fnRet` is the enclosing function's return type.
     void stampNode(const AstNode& n, const std::string& want, const std::string& fnRet) {
         switch (n.type) {
+            case AstNode::Type::ExprMapLiteral: {
+                std::string k, v;
+                const bool typed = nexaIsMapType(want) && nexaSplitMapType(want, k, v);
+                if (typed) emptySliceType_[&n] = want;
+                for (size_t i = 0; i < n.children.size(); i++) {
+                    stampNode(n.children[i], typed ? (i % 2 == 0 ? k : v) : std::string(), fnRet);
+                }
+                return;
+            }
             case AstNode::Type::ExprArrayLiteral: {
                 if (n.children.empty()) {
                     if (nexaIsSliceType(want)) emptySliceType_[&n] = want;
@@ -8244,6 +8300,10 @@ private:
                 for (const AstNode& c : e.children) semExpr(c);
                 semCheckSliceLiteralWidth(e);
                 break;
+            case AstNode::Type::ExprMapLiteral:
+                for (const AstNode& c : e.children) semExpr(c);
+                semCheckMapLiteral(e);
+                break;
             case AstNode::Type::GfxCall:
                 for (const AstNode& c : e.children) semExpr(c);
                 semCheckGfxPoly(e);
@@ -9492,6 +9552,27 @@ private:
 
     static bool semIsScalarCat(const std::string& c) {
         return c == "int" || c == "float" || c == "char" || c == "bool";
+    }
+
+    // Every key and every value of a map literal fits the map's key and value
+    // type: the one it was written for, else its first pair's.
+    void semCheckMapLiteral(const AstNode& e) {
+        const std::string t = mapLiteralNexaType(e);
+        std::string k, v;
+        if (!nexaIsMapType(t) || !nexaSplitMapType(t, k, v)) {
+            semError(e, "an empty map literal {} needs a type: write it where one is named, "
+                        "as in let m: map[string]int = {};");
+            return;
+        }
+        for (size_t i = 0; i < e.children.size(); i++) {
+            const bool key = i % 2 == 0;
+            const std::string want = key ? k : v;
+            const std::string wc = semCategoryOfType(want), gc = semCategoryOfExpr(e.children[i]);
+            if (wc.empty() || gc.empty() || wc == gc || (semIsScalarCat(wc) && semIsScalarCat(gc))) continue;
+            semError(e.children[i], std::string("this ") + nexaTypeForMessage(t) + " holds " +
+                nexaTypeForMessage(want) + (key ? " keys" : " values") + ", and this " +
+                (key ? "key" : "value") + " is " + (gc == "slice" ? std::string("a list") : withArticle(gc)));
+        }
     }
 
     std::string semCategoryOfExpr(const AstNode& e) const {
@@ -15395,6 +15476,30 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 s += ")";
                 if (ownErrors_ && fnValuesThrow_) return valueCallChecked(e, s, inferExprNexaType(e.children[0]));
                 return s;
+            }
+            case AstNode::Type::ExprMapLiteral: {
+                const std::string t = mapLiteralNexaType(e);
+                std::string k, v;
+                if (!nexaIsMapType(t) || !nexaSplitMapType(t, k, v)) {
+                    throw std::runtime_error("An empty map literal {} needs a type: write it where one is "
+                                             "named (let m: map[string]int = {};) at line " + std::to_string(e.line));
+                }
+                auto part = [&](const AstNode& c, const std::string& want) {
+                    std::string x = emitExpr(c, varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+                    std::string got = inferExprNexaType(c);
+                    if (got.size() >= 9 && got.compare(0, 9, "arrayelt:") == 0) got = got.substr(9);
+                    const bool num = [](const std::string& z) { return nexaIsFloatType(z) || nexaIsNumericIntType(z) || z == "char" || z == "bool"; }(want);
+                    if (num && got != want) return "static_cast<" + nexaTypeToCpp(want) + ">(" + x + ")";
+                    if (want == "string" && got != "string") return "std::string(" + x + ")";
+                    return x;
+                };
+                if (e.children.size() < 2) return nexaTypeToCpp(t) + "{}";
+                // Moved out into a map of its own: .__m of the chain is a member of a
+                // temporary that dies with the statement, too soon for a for loop over it.
+                std::string s = nexaTypeToCpp(t) + "(__nexa_MapLit<" + nexaTypeToCpp(k) + ", " + nexaTypeToCpp(v) + ">()";
+                for (size_t i = 0; i + 1 < e.children.size(); i += 2)
+                    s += "(" + part(e.children[i], k) + ", " + part(e.children[i + 1], v) + ")";
+                return s + ".__m)";
             }
             case AstNode::Type::ExprArrayLiteral: {
                 const std::string elemT = e.children.empty() ? emptySliceElemNexaType(e)

@@ -1,0 +1,34 @@
+// Map literals: {k: v, ...}, and {} where the map type is named.
+#include <std/io>
+struct C { tags: map[string]int = {"a": 1}; }
+fn total(m: map[string]float): float { let t = 0.0; for (k, v in m) { t += v; } return t; }
+fn ages(): map[string]int { return {"ada": 36, "bo": 7}; }
+struct Pt { x: int; y: int; }
+fn main() {
+    let m = {"a": 1, "b": 2,};
+    io.println(m, " ", len(m), " ", m["b"]);
+    let e: map[string]int = {};
+    e["z"] = 9;
+    io.println(e);
+    let f: map[string]float = {"x": 1, "y": 2.5};
+    io.println(f, " ", total({"p": 1, "q": 2}), " ", total(f));
+    let n = 3;
+    let g: map[int]float = {1: n, 2: 0.5};
+    io.println(g);
+    let mixed = {1: 1, 2: 2.5};
+    io.println(mixed);
+    io.println(ages().get("bo").or(0));
+    let pts = {"o": Pt { x: 0, y: 0 }, "p": Pt { x: 1, y: 2 }};
+    io.println(pts["p"].y);
+    let nest = {"a": [1, 2], "b": []};
+    io.println(len(nest["a"]), len(nest["b"]));
+    e = {"r": 4};
+    io.println(e);
+    for (k, v in {"one": 1, "two": 2}) { io.println(k, "=", v); }
+    let byc = {'a': "apple", 'b': "bee"};
+    io.println(byc['b']);
+    let c: C;
+    io.println(c.tags["a"]);
+    let d = C { tags: {"q": 5} };
+    io.println(d.tags);
+}

@@ -151,7 +151,7 @@ fn loud(words: []string): Option[string] {
 
 fn main() {
     let items = [Item { name: "pen", qty: 3 }, Item { name: "cup", qty: 12 }, Item { name: "map" }];
-    let totals: map[string]int;
+    let totals = {"ink": 0, "pen": 1};
     for (it in items) { totals[it.name] += it.qty; }
     for (i in 1..<len(items)) { totals[items[i].name] += i; }
     for (c in 'a'..'c') { totals["pen"] += (int)(c) - 96; }

@@ -1,0 +1,6 @@
+// A string value in a map that holds ints.
+#include <std/io>
+fn main() {
+    let m: map[string]int = {"a": 1, "b": "two"};
+    io.println(len(m));
+}

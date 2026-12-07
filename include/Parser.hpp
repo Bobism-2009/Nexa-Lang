@@ -71,6 +71,7 @@ struct AstNode {
                       ExprIntLiteral, ExprFloatLiteral, ExprCharLiteral, ExprBoolLiteral, ExprVarRef, ExprAdd, ExprSub, ExprMul, ExprDiv, ExprMod,
                       ExprBitAnd, ExprBitOr, ExprBitXor, ExprShl, ExprShr, ExprBitNot,
                       ExprArrayLiteral, ExprArrayIndex, ExprSlice,
+                      ExprMapLiteral,  // {k: v, ...}: children are k0, v0, k1, v1, ...
                       ExprCast,
                       ExprAddrOf,
                       ExprDeref,
@@ -4763,6 +4764,52 @@ private:
         return parseFactor();
     }
 
+    // `{` where a value goes: a map literal when it is `{}` or a `:` comes before
+    // any `;` at its own depth. A block never starts a value, so the test only
+    // has to tell the two apart from what follows.
+    bool looksLikeMapLiteral() const {
+        if (peek().type != TokenType::LBrace || pos_ + 1 >= tokens_.size()) return false;
+        if (tokens_[pos_ + 1].type == TokenType::RBrace) return true;
+        int depth = 0;
+        for (size_t i = pos_ + 1; i < tokens_.size(); i++) {
+            const TokenType t = tokens_[i].type;
+            if (t == TokenType::LParen || t == TokenType::LBracket || t == TokenType::LBrace) depth++;
+            else if (t == TokenType::RParen || t == TokenType::RBracket || t == TokenType::RBrace) {
+                if (depth == 0) return t == TokenType::RBrace;
+                depth--;
+            } else if (depth == 0) {
+                if (t == TokenType::Colon) return true;
+                if (t == TokenType::Semicolon || t == TokenType::Eof) return false;
+            }
+        }
+        return false;
+    }
+
+    AstNode parseMapLiteral() {
+        const size_t line = peek().line;
+        if (!match(TokenType::LBrace)) {
+            throw std::runtime_error("Expected '{' at line " + std::to_string(line));
+        }
+        AstNode node{AstNode::Type::ExprMapLiteral, "", {}};
+        node.line = line;
+        if (peek().type != TokenType::RBrace) {
+            for (;;) {
+                node.children.push_back(parseValueExpr());
+                if (!match(TokenType::Colon)) {
+                    throw std::runtime_error("Expected ':' between a key and its value in a map literal at line " +
+                                             std::to_string(peek().line));
+                }
+                node.children.push_back(parseValueExpr());
+                if (!match(TokenType::Comma)) break;
+                if (peek().type == TokenType::RBrace) break;  // trailing comma
+            }
+        }
+        if (!match(TokenType::RBrace)) {
+            throw std::runtime_error("Expected '}' or ',' in a map literal at line " + std::to_string(peek().line));
+        }
+        return node;
+    }
+
     AstNode parseArrayLiteral() {
         if (!match(TokenType::LBracket)) {
             throw std::runtime_error("Expected '[' at line " + std::to_string(peek().line));
@@ -4856,6 +4903,9 @@ private:
         }
         if (peek().type == TokenType::LBracket) {
             return applyIndexAndDotPostfix(parseArrayLiteral());
+        }
+        if (looksLikeMapLiteral()) {
+            return applyIndexAndDotPostfix(parseMapLiteral());
         }
         if (match(TokenType::Number)) {
             return {AstNode::Type::ExprIntLiteral, tokens_[pos_ - 1].value, {}};
@@ -8234,6 +8284,8 @@ private:
                 node.children.clear();
             } else if (b.type == AstNode::Type::ExprArrayLiteral) {
                 node.initFromArray = true;
+                node.initIsInt = false;
+            } else if (b.type == AstNode::Type::ExprMapLiteral) {
                 node.initIsInt = false;
             } else if (b.type == AstNode::Type::FileRead) {
                 node.initFromFileRead = true;

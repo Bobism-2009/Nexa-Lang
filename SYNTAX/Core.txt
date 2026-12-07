@@ -902,6 +902,16 @@ MAPS (map[K]V)
     for (k in scores) { ... }    // iterates keys
     for (k, v in scores) { ... } // key and value
 
+  Map literals write the pairs out in braces; a trailing comma is fine:
+    let ages = {"ada": 36, "bo": 7};       // map[string]int, from the first pair
+    let w: map[string]float = {"x": 1};    // a named type converts the values
+    let none: map[string]int = {};         // {} needs a named type
+    scores = {"cy": 4};                    // replaces the whole map
+  A key written twice keeps its last value. An int value among floats makes the
+  map map[K]float. A key or value of the wrong kind is an error ("this
+  map[string]int holds int values, and this value is a string"), and so is {}
+  where no map type is named.
+
   Keys and values can be any Nexa type (string, int, structs, ...).
   Emitted as std::map. Missing-key read default-constructs the value (same as C++ []),
   and adds the key. m.get(k) tells a missing key from a zero value and adds nothing.

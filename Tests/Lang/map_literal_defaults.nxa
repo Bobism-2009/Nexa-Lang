@@ -1,0 +1,5 @@
+// A map literal only in a field default and a parameter default: the helper still comes in.
+#include <std/io>
+struct C { tags: map[string]int = {"a": 1}; }
+fn f(m: map[string]int = {"d": 4}): int { return m["d"]; }
+fn main() { let c: C; io.println(c.tags["a"], " ", f()); }

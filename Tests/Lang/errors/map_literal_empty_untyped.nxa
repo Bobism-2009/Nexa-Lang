@@ -1,0 +1,6 @@
+// {} on its own has no key or value type to take.
+#include <std/io>
+fn main() {
+    let m = {};
+    io.println(len(m));
+}
