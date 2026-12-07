@@ -337,12 +337,15 @@ VARIABLES
     short / unsigned short: let s: short = 7;  let us: unsigned short = 9;
     long / unsigned long:   let L: long = 1000;  let ul: unsigned long;
                             (64-bit on every platform, Windows and wasm included)
-    size_t: let n: size_t = 64;   (C++ std::size_t; use for sizes / array lengths)
+    size_t: let n: size_t = 64;   (unsigned, for sizes / array lengths; 64-bit on
+                                   every platform -- on a 32-bit one, wasm32 or
+                                   mips32-linux, it is unsigned long long, not
+                                   that platform's 32-bit C size_t)
     An integer literal has to fit the type it is written for -- in a typed let,
     an assignment, an argument, a return: let s: short = 70000; is an error that
     gives the range (-32768 to 32767), not a value that wraps. A hex or octal
     literal may be the bit pattern of the unsigned type of the same width:
-    let mask: int = 0xFFFFFFFF; is -1. size_t is 32 bits on wasm.
+    let mask: int = 0xFFFFFFFF; is -1.
     Arithmetic that runs past a signed type's range wraps around, two's
     complement, on every target: an int at 2147483647 plus 1 is -2147483648,
     and a long wraps the same way at 64 bits. It is defined, so the compiler

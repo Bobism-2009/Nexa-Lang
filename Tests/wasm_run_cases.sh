@@ -66,7 +66,7 @@ run() {
 }
 
 for t in method_defaults string_tokens collections_more file_extras try_noexc_defer switch \
-         throw_header_text flat_expr_chains thread_jobs readln_eof; do
+         throw_header_text flat_expr_chains thread_jobs readln_eof wide_int_arith; do
     src="$HERE/Lang/$t.nxa"
     [ -f "$src" ] || { echo "FAIL $t: no $src"; fails=$((fails + 1)); continue; }
     if ! "$NEXAC" "$src" --wasm -o "$WORK/$t.js" > "$WORK/$t.log" 2>&1; then

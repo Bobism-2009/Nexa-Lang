@@ -2370,6 +2370,15 @@ private:
 public:
     void setOwnErrors(bool on) { ownErrorsAllowed_ = on; }
     bool ownErrorsRejected() const { return ownErrorsReject_; }
+    // The target's std::size_t is 32 bits (wasm32, mips32 ...): a Nexa size_t, 64 bits on
+    // every platform, is spelled unsigned long long there.
+    void setSizeT32(bool on) { sizeT32_ = on; }
+
+private:
+    bool sizeT32_ = false;
+    const char* sizeTCpp() const { return sizeT32_ ? "unsigned long long" : "std::size_t"; }
+
+public:
     // Whether the program uses try, catch or throw: what makes a second transpile possible.
     static bool astUsesThrow(const std::vector<AstNode>& ast) {
         std::function<bool(const AstNode&)> has = [&](const AstNode& n) {
@@ -4859,9 +4868,9 @@ private:
     };
 
     NexaIntRange nexaIntTypeRange(const std::string& t) const {
-        // Nexa's long is 64-bit everywhere (it is emitted as long long); only
-        // size_t follows the target.
-        const bool sizeT64 = (target_ != CppTarget::Wasm);
+        // Nexa's long, unsigned long and size_t are 64-bit everywhere (long long,
+        // unsigned long long, and size_t as unsigned long long on a 32-bit target).
+        const bool sizeT64 = true;
         const unsigned long long i32Max = 2147483647ULL;
         const unsigned long long u32Max = 4294967295ULL;
         const unsigned long long i64Max = 9223372036854775807ULL;
@@ -9388,8 +9397,7 @@ private:
 
     // An integer literal written where a declared integer type takes it -- a typed let, an
     // assignment, an argument, a return, a struct field -- that the type cannot hold. It
-    // used to wrap without a word (let b: short = 70000 was 4464), and how far depends on
-    // the target for size_t, which is 32 bits on wasm32. A hex or octal literal that fits
+    // used to wrap without a word (let b: short = 70000 was 4464). A hex or octal literal that fits
     // the unsigned type of the same width is a bit pattern (0xFFFFFFFF in an int) and stays.
     void semCheckIntLiteralFits(const AstNode& e, std::string t, const std::string& place) {
         if (e.type != AstNode::Type::ExprIntLiteral || t.empty()) return;
@@ -9402,8 +9410,7 @@ private:
         if (!lit.negative && lit.base != 10 && r.maxNegMagnitude != 0 && lit.magnitude <= r.maxValue * 2 + 1) return;
         std::string range = (r.maxNegMagnitude ? "-" + std::to_string(r.maxNegMagnitude) : std::string("0")) +
                             " to " + std::to_string(r.maxValue);
-        std::string what = t;
-        if (t == "size_t" && target_ == CppTarget::Wasm) what = "size_t (32 bits on wasm)";
+        const std::string what = t;
         const char* art = (what[0] == 'i' || what[0] == 'u') ? "an " : "a ";
         semError(e, e.value + " does not fit " + place + ", " + art + what + " (" + range + ")");
     }
@@ -9723,7 +9730,7 @@ private:
         // 64-bit on every platform: C++ long is 32-bit on Windows and wasm.
         if (t == "long") return "long long";
         if (t == "unsigned long") return "unsigned long long";
-        if (t == "size_t") return "std::size_t";
+        if (t == "size_t") return sizeTCpp();
         if (t == "void") return "void";
         if (t == "null") return "std::nullptr_t";
         if (t == "json") {
@@ -15648,9 +15655,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 }
                 if (to == "size_t") {
                     if (fromT == "string") {
-                        return "([](const std::string& __s){ char* __e=nullptr; unsigned long long __v=std::strtoull(__s.c_str(),&__e,10); return (__e==__s.c_str())?static_cast<std::size_t>(0):static_cast<std::size_t>(__v); })(std::string(" + inner + "))";
+                        const std::string st = sizeTCpp();
+                        return "([](const std::string& __s){ char* __e=nullptr; unsigned long long __v=std::strtoull(__s.c_str(),&__e,10); return (__e==__s.c_str())?static_cast<" + st + ">(0):static_cast<" + st + ">(__v); })(std::string(" + inner + "))";
                     }
-                    return "static_cast<std::size_t>(" + inner + ")";
+                    return std::string("static_cast<") + sizeTCpp() + ">(" + inner + ")";
                 }
                 if (to == "bool") {
                     if (fromT == "string") return "(!(" + inner + ").empty())";

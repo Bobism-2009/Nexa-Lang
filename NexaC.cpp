@@ -3509,6 +3509,9 @@ int main(int argc, char* argv[]) {
         if (home) packagePaths.push_back(std::string(home) + "/.nexa/packages");
         // #if _WIN32, __linux__, __aarch64__ ...: the macros of the target being built for.
         nexa::NexaMacroCache macroCache;
+        // A Nexa size_t is 64 bits on every platform; on a 32-bit one (wasm32, mips32 ...)
+        // C++'s std::size_t is not, so the transpiler spells it unsigned long long there.
+        bool sizeT32 = false;
         {
 #if defined(__x86_64__) || defined(_M_X64)
             const std::string hostArch = "x86_64";
@@ -3529,6 +3532,8 @@ int main(int argc, char* argv[]) {
             else if (nexa::hostCppTarget() == nexa::CppTarget::Darwin) triple = hostArch + "-apple-darwin";
             else triple = hostArch + "-linux-gnu";
             macroCache.predefined = nexa::nexaPredefinedMacros(triple);
+            const std::string arch = triple.substr(0, triple.find('-'));
+            sizeT32 = arch != "unknown" && arch.find("64") == std::string::npos;
         }
         nexa::Parser parser(std::move(tokens), modules, absInputPath, &includedFiles, &packagePaths, "", nullptr,
                             nullptr, &macroCache);
@@ -3570,6 +3575,7 @@ int main(int argc, char* argv[]) {
         if (nexa::Transpiler::astUsesThrow(ast)) astForExceptions = ast;
         auto transpiler = std::make_unique<nexa::Transpiler>(ast, modules, preserveNames || isLib || modules.hasInlineCpp(), isLib, cppTarget,
                                     debugBuild, absCppPath);  // library: preserve + export C names
+        transpiler->setSizeT32(sizeT32);
         // Name the source file the way parse errors do -- a transpile-stage
         // complaint is still about the program the user handed us.
         std::string cpp;
@@ -3579,6 +3585,7 @@ int main(int argc, char* argv[]) {
                 transpiler = std::make_unique<nexa::Transpiler>(astForExceptions, modules,
                                     preserveNames || isLib || modules.hasInlineCpp(), isLib, cppTarget,
                                     debugBuild, absCppPath);
+                transpiler->setSizeT32(sizeT32);
                 transpiler->setOwnErrors(false);
                 cpp = transpiler->transpile();
             }

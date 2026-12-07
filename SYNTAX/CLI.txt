@@ -188,7 +188,8 @@ OPTIONS
             node and a page take output a line at a time.
             std/http needs a browser (node has no XMLHttpRequest), and
             the server has to allow the page's origin (CORS).
-            size_t is 32 bits in wasm32; long is 64 bits, as everywhere.
+            long and size_t are 64 bits, as everywhere (wasm32's own
+            size_t is 32: a Nexa size_t is unsigned long long there).
             A page has no disk: files the program reads are listed as
             "assets" in nexapkg.json and go inside the .js, at the paths
             the program uses (SYNTAX/Modules.txt, nexapkg.json).
