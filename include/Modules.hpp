@@ -394,6 +394,14 @@ public:
     const std::vector<CUnit>& cUnits() const {
         return cUnits_;
     }
+    // A C file's own main, called from Nexa as <file>.main(): the file's name, and the
+    // symbol the C file's main is compiled as.
+    void addCMain(const std::string& file, const std::string& symbol) {
+        cMains_[file] = symbol;
+    }
+    const std::map<std::string, std::string>& cMains() const {
+        return cMains_;
+    }
 
     bool hasIo() const {
         return enabled_.count("std/io") > 0;
@@ -3117,6 +3125,7 @@ private:
     bool hasForeignHeader_ = false;
     bool hasThrowingHeader_ = false;
     std::vector<CUnit> cUnits_;
+    std::map<std::string, std::string> cMains_;
 };
 
 }  // namespace nexa

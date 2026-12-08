@@ -397,6 +397,7 @@ public:
     std::vector<AstNode> parse() {
         try {
             if (!tokensExpanded_) expandFileMacros(tokens_, currentFilePath_);
+            applyCMains();
             noteBuiltinOption();
             std::vector<AstNode> ast = parseProgram();
             if (filePrefix_.empty() && modules_.builtinOption) {
@@ -788,6 +789,54 @@ private:
         if (needs) modules_.noteCxxRuntime();
     }
 
+    // <file>.main( of a C file with its own main, from here on: a call of the symbol
+    // that main was compiled as.
+    void applyCMains() {
+        const auto& mains = modules_.cMains();
+        if (mains.empty()) return;
+        for (size_t i = pos_; i + 3 < tokens_.size(); i++) {
+            // main.c's is main.main(): "main" is a token of its own.
+            const bool name = tokens_[i].type == TokenType::Identifier || tokens_[i].type == TokenType::Main;
+            if (!name || tokens_[i + 1].type != TokenType::Dot ||
+                tokens_[i + 2].value != "main" || tokens_[i + 3].type != TokenType::LParen) continue;
+            if (i > 0 && tokens_[i - 1].type == TokenType::Dot) continue;  // x.game.main(): not this
+            auto it = mains.find(tokens_[i].value);
+            if (it == mains.end()) continue;
+            tokens_[i].type = TokenType::Identifier;
+            tokens_[i].value = it->second;
+            tokens_.erase(tokens_.begin() + static_cast<long>(i) + 1, tokens_.begin() + static_cast<long>(i) + 3);
+        }
+    }
+
+    // A C file's own main: compiled under a name of its own, since the program's main
+    // is Nexa's, and declared for the program to call as <file>.main(). Returns the
+    // declaration ("" when the file has no main).
+    std::string adoptCMain(const std::string& source, const std::string& mainHead) {
+        namespace fs = std::filesystem;
+        if (mainHead.empty()) {
+            modules_.addCUnit(source, "");
+            return "";
+        }
+        const std::string stem = fs::path(source).stem().string();
+        if (!isNexaIdent(stem) || isStdCallPrefix(stem)) {
+            throw std::runtime_error(fs::path(source).filename().string() +
+                " has a main, which a Nexa program calls by the file's name -- " + stem +
+                ".main() -- and '" + stem + "' cannot be one; rename the file");
+        }
+        const std::string sym = "__nexa_c_" + stem + "_main";
+        modules_.addCUnit(source, "#define main " + sym + "\n#line 1 \"" + fs::path(source).generic_string() + "\"\n" +
+                                      cinterop::readFile(source));
+        modules_.addCMain(stem, sym);
+        applyCMains();
+        std::string decl = mainHead;
+        size_t at = std::string::npos;
+        cinterop::forEachWord(decl, [&](const std::string& w, size_t off) {
+            if (w == "main" && at == std::string::npos) at = off;
+        });
+        if (at != std::string::npos) decl.replace(at, 4, sym);
+        return decl + ";\n";
+    }
+
     // A C++ header's .cpp beside it: compiled on its own and linked in.
     void includeCxxSourceBeside(const std::string& header) {
         const std::string src = cxxSourceBeside(header);
@@ -826,12 +875,19 @@ private:
             cHeader = !cppHeader && text.find("__cplusplus") == std::string::npos;
         }
         // A .c beside a C++ header is not that header's: nothing to compile.
+        std::string mainDecl;
         if (!source.empty() && !cppHeader) {
             const std::string s = fs::absolute(source, ec).string();
             if (includedFiles_) includedFiles_->insert(s);
-            modules_.addCUnit(s, "");
+            cinterop::View probe;
+            std::set<std::string> probeSeen;
+            cinterop::buildView(fs::path(s).generic_string(), false, probeSeen, probe);
+            mainDecl = adoptCMain(s, probe.mainHead);
         }
-        if (!cHeader) return false;
+        if (!cHeader) {
+            if (!mainDecl.empty()) out.push_back({AstNode::Type::CppHeaderInclude, "extern \"C\" " + mainDecl, {}});
+            return false;
+        }
         if (viewOf != absPath && includedFiles_) {
             if (includedFiles_->count(viewOf)) return true;  // its header was included already
             includedFiles_->insert(viewOf);
@@ -839,6 +895,7 @@ private:
         cinterop::View v;
         std::set<std::string> seen;
         cinterop::buildView(fs::path(viewOf).generic_string(), !header.empty() || !isSource, seen, v);
+        v.decl += mainDecl;
         for (const cinterop::Unit& u : v.units) modules_.addCUnit(fs::path(u.path).string(), u.text);
         for (const std::string& f : seen) {
             if (includedFiles_) includedFiles_->insert(fs::path(f).string());

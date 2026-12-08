@@ -3088,6 +3088,7 @@ static std::string nexaBuildCompileCmd(
 // from. A unit whose text had to change is written beside the generated .cpp.
 struct NexaCFile {
     std::string src, dir;
+    std::string from;  // the user's file it was made from (src, unless it had to change)
     bool temp = false;
     bool cpp = false;
 };
@@ -3097,6 +3098,7 @@ static std::vector<NexaCFile> nexaCFiles(const std::vector<nexa::Modules::CUnit>
         NexaCFile f;
         f.dir = std::filesystem::path(units[k].path).parent_path().string();
         f.src = units[k].path;
+        f.from = units[k].path;
         f.cpp = units[k].cpp;
         if (!units[k].text.empty()) {
             f.src = base + ".c" + std::to_string(k) + ".c";
@@ -3129,7 +3131,7 @@ static bool nexaCompileCFiles(const std::vector<NexaCFile>& files, const std::st
             cmd += cf;
         }
         if (std::system(cmd.c_str()) != 0) {
-            std::cerr << "[Nexa] Error: " << (files[k].temp ? "the functions of a C header" : files[k].src)
+            std::cerr << "[Nexa] Error: " << files[k].from
                       << (files[k].cpp ? " did not compile\n" : " did not compile as C\n");
             return false;
         }
@@ -3735,6 +3737,12 @@ int main(int argc, char* argv[]) {
         if (!emitKind.empty() && !hasMain) isLib = true;
         if (!isLib) {
             if (!hasMain) {
+                if (!modules.cMains().empty()) {
+                    const std::string f = modules.cMains().begin()->first;
+                    throw std::runtime_error("No fn main() found: the program's main is Nexa's. A C file's own main is "
+                                             "called from it, as " + f + ".main():\n    fn main() {\n        " + f +
+                                             ".main();\n    }");
+                }
                 throw std::runtime_error("No fn main() found: an executable needs exactly one fn main() (library builds --dll/--shared/--static-lib do not)");
             }
         }

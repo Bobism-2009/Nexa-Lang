@@ -257,6 +257,7 @@ struct View {
     std::string raw;    // headers made for C++ (#include "..."), also before extern "C"
     std::string decl;   // what goes inside extern "C"
     std::vector<Unit> units;
+    std::string mainHead;  // a .c file's own main ("int main(void)"), left out of decl
 };
 
 inline std::string symbolPrefix(const std::string& path) {
@@ -292,6 +293,15 @@ inline void buildView(const std::string& path, bool header, std::set<std::string
         const std::string raw = code.substr(from, to - from);
         const bool isStatic = hasWord(raw, "static");
         if (isStatic && !header) return;  // private to its .c
+        {
+            // A .c file's own main is the program's to call by another name (see Parser).
+            std::string name;
+            size_t pe = 0;
+            if (!header && functionName(raw, name, pe) && name == "main") {
+                if (definition) v.mainHead = trim(raw);
+                return;
+            }
+        }
         std::string clean = trim(blankWords(raw, {"static", "inline", "__inline", "__inline__", "__forceinline"}));
         std::string name;
         size_t pe = 0;

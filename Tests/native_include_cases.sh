@@ -87,6 +87,27 @@ out=$(run solo.nxa)
 if [ "$out" = "hi nexa 25 1 " ]; then pass "#include \"solo.c\": its functions, types and globals"
 else fail "bare .c" "$out"; fi
 
+# A C file's own main: called by the file's name.
+mkdir cmain && cat > cmain/main.c <<'EOF'
+#include <stdio.h>
+int main(void) { printf("Hi\n"); fflush(stdout); return 0; }
+EOF
+printf '#include "main.c"\n\nfn main(): void {\n    main.main();\n}\n' > cmain/thing.nxa
+out=$(run cmain/thing.nxa)
+if [ "$out" = "Hi " ]; then pass "a C file's own main, called as main.main()"
+else fail "C main" "$out"; fi
+cat > cmain/game.c <<'EOF'
+int main(int argc, char** argv) { return argc * 10; }
+EOF
+printf '#include <std/io>\n#include "game.c"\nfn main() {\n    io.println(game.main(4, null));\n}\n' > cmain/args.nxa
+out=$(run cmain/args.nxa)
+if [ "$out" = "40 " ]; then pass "a C main with argc and argv, called as game.main(4, null)"
+else fail "C main args" "$out"; fi
+printf '#include "game.c"\n' > cmain/nomain.nxa
+out=$("$NEXAC" cmain/nomain.nxa -o cmain/nomain 2>&1)
+if echo "$out" | grep -q "game.main()"; then pass "no fn main beside a C main: says how to call it"
+else fail "no fn main" "$out"; fi
+
 # ---- what is not C is left as it was ------------------------------------------------
 printf 'namespace m { inline int tw(int x) { return x * 2; } }\n' > cpp.h
 printf '#ifdef __cplusplus\nextern "C" {\n#endif\nint both(void);\n#ifdef __cplusplus\n}\n#endif\n' > both.h

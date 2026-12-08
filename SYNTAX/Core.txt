@@ -307,6 +307,9 @@ C / C++ HEADERS (call functions from a header — no extern fn, no inline_cpp)
       are callable from the program. A .c file's static functions stay private.
     - The program can use the C file's functions, types, enums, macros and globals;
       a static const in it is a constant the program can read.
+    - A C file's own main is called by the file's name: main.c's as main.main(),
+      game.c's as game.main(argc, argv) when it takes them. The program's main is
+      still the Nexa fn main.
     - NexaC build rebuilds when a .c or .h changes. NEXA_CFLAGS adds C compile flags.
     - Native builds, --win, --target and --wasm; --static-lib puts the C objects in
       the archive. --object / --assembly / --llvm-ir cannot (more than one object).
