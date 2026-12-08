@@ -2853,7 +2853,8 @@ PACKAGES (nexapkg)
 
   Files:
     nexapkg.json   - Manifest: { "name", "entry", "output", "dll", "dllOutput",
-                     "staticLib", "object", "x11", "libc", "targets", "assets",
+                     "staticLib", "object", "x11", "libc", "relro", "targets",
+                     "assets",
                      "dependencies": { "include/path": "source" } }
     dll / dllOutput - Optional. NexaC build also compiles that .nxa as a .dll (Windows),
                       .dylib (macOS), or .so (Linux), with names preserved for dll.call.
@@ -2975,6 +2976,19 @@ PACKAGES (nexapkg)
                       program is built for that system; a Linux build from
                       there is "x86_64-linux" in "targets". Anything else is an
                       error, on every platform.
+    relro           - Optional, Linux only: true (the default) or false. RELRO has
+                      the loader make a program's dynamic table and the pointers it
+                      calls libc through read-only once they are filled in, so a
+                      memory bug cannot overwrite them -- and it puts the data that
+                      follows on a fresh page, up to 4KB of padding in the file.
+                        false  drops it: hello world 1,344 bytes instead of 4,104,
+                               a string-and-map loop 8.8KB instead of 12.4KB. A
+                               large program gains little (GNU ld may pad the data
+                               to a page anyway): the everyday test program is
+                               about the same either way.
+                      For executables built on glibc; a --target or "libc": "musl"
+                      build is static, and does without it already. Anything but
+                      true or false is an error, on every platform.
     nexapkg.lock   - Resolved git commit per dependency (commit this for reproducible builds)
 
   Resolution order for #include <pkg/module>: .nexa/packages/ beside the source file,

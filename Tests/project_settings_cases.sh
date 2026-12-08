@@ -478,6 +478,31 @@ else
 fi
 libc_manifest "musl"
 
+# "relro" takes true or false and nothing else, and nexapkg keeps it.
+printf '{\n  "name": "lc",\n  "relro": "off",\n  "dependencies": {}\n}\n' > "$LIBC/nexapkg.json"
+out=$("$NEXAC" "$LIBC/main.nxa" --source "$LIBC/out.cpp" 2>&1)
+if [ $? -ne 0 ] && printf '%s\n' "$out" | grep -q 'relro.*true.*false'; then
+    echo "ok relro: a value that is not true or false is refused"
+else
+    echo "FAIL relro: \"off\" was not refused with the two values named"
+    fails=$((fails + 1))
+fi
+printf '{\n  "name": "lc",\n  "relro": false,\n  "dependencies": {}\n}\n' > "$LIBC/nexapkg.json"
+if "$NEXAC" "$LIBC/main.nxa" --source "$LIBC/out.cpp" > /dev/null 2>&1; then
+    echo "ok relro: false is accepted"
+else
+    echo "FAIL relro: false was refused"
+    fails=$((fails + 1))
+fi
+(cd "$LIBC" && HOME="$LIBC/home" "$NEXAC" nexapkg add "file:../dep" . > /dev/null 2>&1)
+if grep -q '"relro": false' "$LIBC/nexapkg.json"; then
+    echo "ok relro: nexapkg rewrote the manifest and kept it"
+else
+    echo "FAIL relro: the setting was lost when nexapkg rewrote the manifest"
+    fails=$((fails + 1))
+fi
+libc_manifest "musl"
+
 case "$(uname -s)" in
 Linux)
     # No target installed (an empty home): an error naming the target to install.

@@ -34,8 +34,10 @@
 #   hello      Windows: hello world starts on NexaC's own entry point, not MinGW's
 #              crt2.o, so it carries none of the C runtime's startup code: 4KB at
 #              most (it was 13.8KB), prints, and exits 0. Linux (glibc 2.34+): the
-#              same below glibc's crt1.o, under 6KB on x86-64 (it was 14.4KB) and
-#              36KB on aarch64, whose 16KB pages set the floor.
+#              same below glibc's crt1.o, under 4.5KB on x86-64 (it was 14.4KB;
+#              4,104 bytes since the section headers went and libm stopped being
+#              linked for nothing) and 18KB on aarch64, whose 16KB pages set the
+#              floor. With "relro": false in nexapkg.json, under 2KB on x86-64.
 #
 #   value      Everywhere: .value() on an error, with no try/catch around it,
 #              keeps what the program printed before it, says what the error
@@ -282,7 +284,7 @@ if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')
     if [ -n "$glibc" ] && [ "$glibc" -ge 34 ]; then
         case "$(uname -m)" in
-            x86_64) HELLO_MAX=6144 ;;
+            x86_64) HELLO_MAX=4608 ;;
             # 16KB pages (see the aarch64 link flags): the code and the data each start a page.
             aarch64) HELLO_MAX=18432 ;;
         esac
@@ -303,6 +305,21 @@ fn main() {
     else
         bad hello "build failed: $(tail -3 "$WORK/bh.log")"
     fi
+    # "relro": false: no RELRO, so no page of padding before the data (1,344 bytes).
+    if [ "$HELLO_MAX" = 4608 ]; then
+        mkdir -p "$WORK/norelro"
+        cp "$WORK/hello.nxa" "$WORK/norelro/hello.nxa"
+        printf '{\n  "name": "nr",\n  "relro": false\n}\n' > "$WORK/norelro/nexapkg.json"
+        if "$NEXAC" "$WORK/norelro/hello.nxa" -o "$WORK/norelro/hello" > "$WORK/bh.log" 2>&1; then
+            size=$(wc -c < "$WORK/norelro/hello" | tr -d ' ')
+            out=$("$WORK/norelro/hello")
+            if [ "$size" -ge 2048 ]; then bad hello_norelro "$size bytes, 2048 or more"
+            elif [ "$out" != "Hello, Nexa" ]; then bad hello_norelro "printed [$out]"
+            else ok "hello_norelro ($size bytes)"; fi
+        else
+            bad hello_norelro "build failed: $(tail -3 "$WORK/bh.log")"
+        fi
+    fi
 fi
 
 # Networking. The http client was 15KB on Windows and 34KB on Linux while it put
@@ -312,7 +329,7 @@ fi
 # Linux): the ceilings leave room for a toolchain, not for those to come back.
 NET_HTTP_MAX=; NET_UDP_MAX=
 [ "$WINDOWS" = 1 ] && { NET_HTTP_MAX=14336; NET_UDP_MAX=12288; }
-[ "$HELLO_MAX" = 6144 ] && [ "$WINDOWS" != 1 ] && { NET_HTTP_MAX=26624; NET_UDP_MAX=16384; }
+[ "$HELLO_MAX" = 4608 ] && [ "$WINDOWS" != 1 ] && { NET_HTTP_MAX=26624; NET_UDP_MAX=16384; }
 if [ -n "$NET_HTTP_MAX" ]; then
     printf '#include <std/network>\n#include <std/io>\nfn main() {\n    let r = http.get("http://127.0.0.1:1/x");\n    io.println(r.ok());\n}\n' > "$WORK/hget.nxa"
     if "$NEXAC" "$WORK/hget.nxa" -o "$WORK/hget$EXE" > "$WORK/bn.log" 2>&1; then

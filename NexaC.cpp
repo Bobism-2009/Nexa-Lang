@@ -1029,6 +1029,7 @@ static bool nexaEnsureHostTool(const std::string& cmd, const char* wingetId, con
 // the author is sitting at rather than only on Linux.
 static std::string nexaProjectX11;
 static std::string nexaProjectLibc;  // nexapkg.json "libc": "glibc" (default) or "musl"
+static std::string nexaProjectRelro;  // nexapkg.json "relro": true (default) or false, as written
 // "assets": files and folders a browser build carries inside it, as written in
 // the manifest (relative to it), and the directory the manifest is in.
 static std::vector<std::string> nexaProjectAssets;
@@ -1048,6 +1049,7 @@ static void nexaLoadProjectSettings(const std::string& sourceFile) {
             if (nexa::pkg::readManifest(candidate, m)) {
                 nexaProjectX11 = m.x11;
                 nexaProjectLibc = m.libc;
+                nexaProjectRelro = m.relro;
                 nexaProjectAssets = m.assets;
                 nexaProjectDir = dir.string();
             }
@@ -1081,6 +1083,11 @@ static bool nexaCheckProjectSettings() {
                       << "\", which is not there (looked in " << nexaProjectDir << ")\n";
             return false;
         }
+    }
+    if (!nexaProjectRelro.empty() && nexaProjectRelro != "true" && nexaProjectRelro != "false") {
+        std::cerr << "[Nexa] Error: nexapkg.json \"relro\" is " << nexaProjectRelro
+                  << "; it takes true (the default) or false (no RELRO: a smaller Linux program)\n";
+        return false;
     }
     if (!nexaProjectLibc.empty() && nexaProjectLibc != "glibc" && nexaProjectLibc != "musl") {
         std::cerr << "[Nexa] Error: nexapkg.json \"libc\" is \"" << nexaProjectLibc
@@ -2939,6 +2946,9 @@ static std::string nexaBuildCompileCmd(
         // build-id unless asked, and the build-id is how a debugger or symbol server pairs
         // a binary with separated debug info.
         cmd += debugBuild ? " -Wl,--build-id=sha1" : " -Wl,--build-id=none";
+        // A library is recorded as needed only when something in the program uses it:
+        // clang++ links libm into every C++ program, and hello world loaded it for nothing.
+        cmd += " -Wl,--as-needed";
 #if defined(__aarch64__)
         // GNU ld on aarch64 lays the RELRO region out for 64KB pages, padding every binary
         // to ~67KB (hello world included). 16KB pages keep RELRO and run on 4KB and 16KB
@@ -2957,6 +2967,11 @@ static std::string nexaBuildCompileCmd(
         // parts they use. Shared libraries (.so) are excluded: they load into a host process
         // and must share its libstdc++ to avoid duplicate-runtime issues.
         cmd += " -static-libstdc++ -static-libgcc";
+        // nexapkg.json "relro": false. RELRO has the loader make the dynamic table and
+        // the GOT read-only once it has filled them in, and needs the data after them to
+        // start on a fresh page: up to a page of padding in the file (hello world 4,104
+        // bytes with it, 1,344 without). Kept unless the project turns it off.
+        if (nexaProjectRelro == "false") cmd += " -Wl,-z,norelro";
     }
     if (buildDll || buildShared) {
         cmd += " -shared -fPIC";
@@ -4732,6 +4747,14 @@ int main(int argc, char* argv[]) {
                 std::filesystem::rename(alt, exePath, ec);
             }
             std::filesystem::remove(alt, ec);
+        }
+
+        // A stripped Linux program's section headers, their names and .comment are read by
+        // neither the kernel nor the dynamic loader, which go by the program headers: ~1.2KB
+        // of hello world's 5.3KB. Cut, as the --target builds are. Anything not an ELF this
+        // understands (a .exe, a Mach-O) is left as it is; --debug keeps them for gdb.
+        if (ret == 0 && !debugBuild && !buildDll && !buildShared && !buildWin && !buildWasm) {
+            nexa::target::dropSectionHeaders(exePath);
         }
 
         // Debug builds keep the generated C++: the binary's DWARF refers to it by path, so

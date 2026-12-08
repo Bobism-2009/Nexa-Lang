@@ -266,6 +266,15 @@ static std::string topStringField(const std::string& s, const std::string& key) 
     return v;
 }
 
+// A top-level value exactly as written -- true, false, a number, a quoted
+// string -- or "" when the key is absent.
+static std::string topRawField(const std::string& s, const std::string& key) {
+    size_t i = findTopKey(s, key);
+    if (i == std::string::npos) return "";
+    while (i < s.size() && jsonSpace(s[i])) i++;
+    return s.substr(i, jsonValueEnd(s, i) - i);
+}
+
 static std::vector<std::string> topStringArray(const std::string& s, const std::string& key) {
     size_t i = findTopKey(s, key);
     if (i == std::string::npos) return {};
@@ -331,6 +340,7 @@ struct Manifest {
     // Settled 2026-11-06; size alone is not a reason to turn this around.
     std::string x11;
     std::string libc;  // "glibc" (the default) or "musl": the C library a Linux program is built on
+    std::string relro;  // "relro": true (the default) or false, as written: a glibc program's RELRO
     // targets -- extra platforms "NexaC build" should produce as well as the
     // host's. Names are the ones --target already knows, from
     // "nexapkg target list", plus "windows" and "wasm" which are built in.
@@ -454,6 +464,7 @@ static bool readManifest(const fs::path& path, Manifest& m) {
     m.output = topStringField(content, "output");
     m.x11 = topStringField(content, "x11");
     m.libc = topStringField(content, "libc");
+    m.relro = topRawField(content, "relro");
     m.targets = topStringArray(content, "targets");
     m.assets = topStringArray(content, "assets");
     if (m.assets.empty()) {
@@ -497,6 +508,7 @@ static void writeManifest(const fs::path& path, const Manifest& m) {
     if (!m.objectRaw.empty()) out << "  \"object\": " << m.objectRaw << ",\n";
     if (!m.x11.empty()) out << "  \"x11\": \"" << jsonEscape(m.x11) << "\",\n";
     if (!m.libc.empty()) out << "  \"libc\": \"" << jsonEscape(m.libc) << "\",\n";
+    if (!m.relro.empty()) out << "  \"relro\": " << m.relro << ",\n";
     if (!m.targets.empty()) {
         out << "  \"targets\": [";
         for (size_t k = 0; k < m.targets.size(); k++) {
