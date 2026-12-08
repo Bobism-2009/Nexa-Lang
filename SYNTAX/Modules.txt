@@ -2961,10 +2961,12 @@ PACKAGES (nexapkg)
                         "musl"  builds the program on the x86_64-linux target
                                 (arm64-linux on an ARM machine): static, with
                                 musl inside, so it runs on any Linux of that
-                                CPU with nothing installed. Hello world: 4,880
+                                CPU with nothing installed. Hello world: 3,712
                                 bytes, against 5,336 plus the system glibc.
-                                Allocation-heavy loops run slower on musl's
-                                malloc. Install the target first:
+                                A program that uses printf, malloc and the
+                                like carries them inside: the everyday test
+                                program is 97KB, 59KB on glibc. Install the
+                                target first:
                                   nexapkg target install x86_64-linux
                                 It needs clang 21 or newer, as the target does.
                       NexaC build, NexaC file.nxa and --run all follow it. A

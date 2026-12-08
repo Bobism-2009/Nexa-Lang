@@ -532,6 +532,33 @@ printf '#include <std/network>\nfn main() {\n    let s = tcp.listen(7777);\n    
 if [ "$WINDOWS" = 1 ]; then size_guard upnp 16384 "$WORK/upnp.nxa"
 elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard upnp 24576 "$WORK/upnp.nxa"
 fi
+# musl: a static program on an installed x86_64-linux / arm64-linux target --
+# what nexapkg.json "libc": "musl" builds. Hello world is musl's startup, puts
+# and the exit flush and nothing else: 3,712 bytes on x86-64 (4,880 before the
+# section headers were dropped and musl built -Oz), 5,388 on arm64. The
+# everyday program cannot throw, so it links libc++abi without exceptions and
+# no unwinder: 96.9KB on x86-64 (it was 132.7KB), 99.2KB on arm64. Skipped
+# where the target is not installed or no clang here can build it.
+for T in x86_64-linux arm64-linux; do
+    "$NEXAC" nexapkg target list 2>/dev/null | grep -q "^  $T " || { echo "skip musl_$T: not installed"; continue; }
+    case $T in x86_64-linux) hl=4096; el=102400 ;; *) hl=6144; el=106496 ;; esac
+    if ! "$NEXAC" "$WORK/hello.nxa" --target $T -o "$WORK/m-hello" > "$WORK/m.log" 2>&1; then
+        if grep -q 'needs clang' "$WORK/m.log"; then echo "skip musl_$T: no clang here can build it"; continue; fi
+        bad "musl_hello_$T" "build failed: $(tail -3 "$WORK/m.log")"; continue
+    fi
+    size=$(wc -c < "$WORK/m-hello" | tr -d ' ')
+    if [ "$size" -lt "$hl" ]; then ok "musl_hello_$T ($size bytes)"; else bad "musl_hello_$T" "$size bytes, $hl or more"; fi
+    # e_shnum (bytes 60-61 of a 64-bit ELF): no section headers left.
+    if [ "$(od -A n -t u2 -j 60 -N 2 "$WORK/m-hello" | tr -d ' ')" = 0 ]; then ok "musl_no_sections_$T"
+    else bad "musl_no_sections_$T" "the section headers are still there"; fi
+    if "$NEXAC" "$WORK/every.nxa" --target $T -o "$WORK/m-every" > "$WORK/m.log" 2>&1; then
+        size=$(wc -c < "$WORK/m-every" | tr -d ' ')
+        if [ "$size" -lt "$el" ]; then ok "musl_every_$T ($size bytes)"; else bad "musl_every_$T" "$size bytes, $el or more"; fi
+    else
+        bad "musl_every_$T" "build failed: $(tail -3 "$WORK/m.log")"
+    fi
+done
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

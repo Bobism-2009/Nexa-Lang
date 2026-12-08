@@ -1149,6 +1149,54 @@ inline std::vector<std::string> compileCFiles(const Spec& s, const Toolchain& tc
     return objs;
 }
 
+// A stripped program still carries its section headers, the table naming them
+// and the linker's .comment: about 800 bytes the kernel never reads, since it
+// loads a program by its program headers alone. This drops them -- what sstrip
+// does -- by cutting the file after the last byte a program header covers.
+// The program runs the same; objdump and strip have no sections to show.
+// Left alone if the file is not an ELF this understands, or if anything a
+// segment covers would be lost.
+inline void dropSectionHeaders(const std::string& path) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return;
+    std::vector<unsigned char> b;
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) b.insert(b.end(), buf, buf + n);
+    std::fclose(f);
+    if (b.size() < 52 || std::memcmp(b.data(), "\x7f" "ELF", 4) != 0) return;
+    const bool is64 = b[4] == 2, le = b[5] == 1;
+    if ((b[4] != 1 && b[4] != 2) || (b[5] != 1 && b[5] != 2) || (is64 && b.size() < 64)) return;
+    auto get = [&](size_t at, int bytes) -> unsigned long long {
+        unsigned long long v = 0;
+        for (int i = 0; i < bytes; i++) v |= (unsigned long long)b[at + (le ? i : bytes - 1 - i)] << (8 * i);
+        return v;
+    };
+    auto put = [&](size_t at, int bytes, unsigned long long v) {
+        for (int i = 0; i < bytes; i++) b[at + (le ? i : bytes - 1 - i)] = (unsigned char)(v >> (8 * i));
+    };
+    const int w = is64 ? 8 : 4;
+    const unsigned long long phoff = get(is64 ? 0x20 : 0x1C, w);
+    const size_t phent = (size_t)get(is64 ? 0x36 : 0x2A, 2), phnum = (size_t)get(is64 ? 0x38 : 0x2C, 2);
+    if (phnum == 0 || phent < (is64 ? 56u : 32u) || phoff + phent * phnum > b.size()) return;
+    unsigned long long end = phoff + phent * phnum;
+    for (size_t i = 0; i < phnum; i++) {
+        const size_t p = (size_t)phoff + i * phent;
+        const unsigned long long off = get(p + (is64 ? 8 : 4), w), filesz = get(p + (is64 ? 32 : 16), w);
+        if (off + filesz > b.size()) return;
+        end = std::max(end, off + filesz);
+    }
+    if (end >= b.size()) return;
+    put(is64 ? 0x28 : 0x20, w, 0);                    // e_shoff
+    put(is64 ? 0x3A : 0x2E, 2, 0);                    // e_shentsize
+    put(is64 ? 0x3C : 0x30, 2, 0);                    // e_shnum
+    put(is64 ? 0x3E : 0x32, 2, 0);                    // e_shstrndx
+    f = std::fopen(path.c_str(), "wb");
+    if (!f) return;
+    std::fwrite(b.data(), 1, (size_t)end, f);
+    std::fclose(f);
+}
+
 // The program: one compile against the target's headers, one static link
 // against its runtime. Returns normally or throws with the tool's output.
 inline void buildProgram(const Spec& s, const std::string& cppPath, const std::string& outPath,
@@ -1183,6 +1231,7 @@ inline void buildProgram(const Spec& s, const std::string& cppPath, const std::s
     for (const std::string& f : s.linkFlags) ld.push_back(expand(f, vars));
     fs::path log = scratch.dir / "link.log";
     if (run(ld, log) != 0) throw std::runtime_error("linking for " + s.name + " failed:\n" + slurp(log));
+    if (o.strip && !o.debug) dropSectionHeaders(outPath);
 }
 
 // An object (or its assembly, or LLVM IR) for the target, unlinked: the
