@@ -1040,41 +1040,38 @@ struct BuildOptions {
     std::vector<std::string> modules;
     // More compile flags, for this program only (-masm=intel for Intel-syntax inline_asm!).
     std::vector<std::string> extraFlags;
+    // Objects and archives built for this target (--link), linked in beside the program.
+    std::vector<std::string> linkInputs;
 };
 
-// The program: one compile against the target's headers, one static link
-// against its runtime. Returns normally or throws with the tool's output.
-inline void buildProgram(const Spec& s, const std::string& cppPath, const std::string& outPath,
-                         const BuildOptions& o) {
-    // This build's own scratch directory: two NexaCs building for the same
-    // target at once would otherwise compile into, and link, each other's
-    // program.o.
+// This build's own scratch directory, removed when it goes: two NexaCs
+// building for the same target at once would otherwise compile into, and
+// link, each other's program.o.
+struct Scratch {
+    std::string unique;
+    fs::path dir;
+    explicit Scratch(const Spec& s) {
 #ifdef _WIN32
-    const std::string unique = std::to_string(GetCurrentProcessId());
+        unique = std::to_string(GetCurrentProcessId());
 #else
-    const std::string unique = std::to_string(getpid());
+        unique = std::to_string(getpid());
 #endif
-    fs::path scratch = fs::temp_directory_path() / ("nexa_target_" + s.name + "_" + unique);
-    std::error_code ec;
-    fs::create_directories(scratch, ec);
-    struct Cleanup {
-        fs::path p;
-        ~Cleanup() {
-            std::error_code e;
-            fs::remove_all(p, e);
-        }
-    } cleanup{scratch};
-    Toolchain tc = findToolchain(scratch, s.triple, s.clangMajor, s.name, unique);
-    // What a library's "when" is matched against: the std modules the program
-    // includes, and whether it throws -- so a target can carry a C++ library
-    // built without exceptions for the programs that have none, which then
-    // link no unwinder at all.
-    std::vector<std::string> conds = o.modules;
-    conds.push_back(o.exceptions ? "exceptions" : "no-exceptions");
-    fs::path rt = ensureRuntime(s, tc, conds);
+        dir = fs::temp_directory_path() / ("nexa_target_" + s.name + "_" + unique);
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+    }
+    ~Scratch() {
+        std::error_code e;
+        fs::remove_all(dir, e);
+    }
+};
 
+// The program's one compile against the target's headers. mode is -c for an
+// object, -S for assembly, -S -emit-llvm for LLVM IR; pic for code another
+// link may put in a position-independent program.
+inline void compileFor(const Spec& s, const Toolchain& tc, const std::string& cppPath, const fs::path& obj,
+                       const BuildOptions& o, const fs::path& log, const std::vector<std::string>& mode, bool pic) {
     auto vars = varsFor(s, tc, nullptr);
-    fs::path obj = scratch / "program.o";
     std::vector<std::string> cc = {tc.cxx, "--target=" + s.triple};
     for (const std::string& f : s.programFlags) cc.push_back(expand(f, vars));
     cc.push_back(o.opt);
@@ -1094,17 +1091,37 @@ inline void buildProgram(const Spec& s, const std::string& cppPath, const std::s
     }
     cc.push_back("-ffunction-sections");
     cc.push_back("-fdata-sections");
-    cc.push_back("-c");
+    if (pic) cc.push_back("-fPIC");
+    for (const std::string& m : mode) cc.push_back(m);
     cc.push_back(cppPath);
     cc.push_back("-o");
     cc.push_back(obj.generic_string());
-    fs::path log = scratch / "compile.log";
     if (run(cc, log) != 0) throw std::runtime_error("compiling for " + s.name + " failed:\n" + slurp(log));
+}
+
+// The program: one compile against the target's headers, one static link
+// against its runtime. Returns normally or throws with the tool's output.
+inline void buildProgram(const Spec& s, const std::string& cppPath, const std::string& outPath,
+                         const BuildOptions& o) {
+    Scratch scratch(s);
+    Toolchain tc = findToolchain(scratch.dir, s.triple, s.clangMajor, s.name, scratch.unique);
+    // What a library's "when" is matched against: the std modules the program
+    // includes, and whether it throws -- so a target can carry a C++ library
+    // built without exceptions for the programs that have none, which then
+    // link no unwinder at all.
+    std::vector<std::string> conds = o.modules;
+    conds.push_back(o.exceptions ? "exceptions" : "no-exceptions");
+    fs::path rt = ensureRuntime(s, tc, conds);
+
+    auto vars = varsFor(s, tc, nullptr);
+    fs::path obj = scratch.dir / "program.o";
+    compileFor(s, tc, cppPath, obj, o, scratch.dir / "compile.log", {"-c"}, false);
 
     std::vector<std::string> ld = {tc.lld, "-static", "--gc-sections", "-o", outPath};
     if (o.strip && !o.debug) ld.push_back("--strip-all");
     for (const std::string& f : s.startFiles) ld.push_back((rt / objectName(f)).generic_string());
     ld.push_back(obj.generic_string());
+    for (const std::string& f : o.linkInputs) ld.push_back(f);
     ld.push_back("--start-group");
     for (const Library& l : s.libraries) {
         if (wanted(l, conds)) ld.push_back((rt / ("lib" + l.name + ".a")).generic_string());
@@ -1112,8 +1129,36 @@ inline void buildProgram(const Spec& s, const std::string& cppPath, const std::s
     ld.push_back("--end-group");
     for (const std::string& f : s.endFiles) ld.push_back((rt / objectName(f)).generic_string());
     for (const std::string& f : s.linkFlags) ld.push_back(expand(f, vars));
-    log = scratch / "link.log";
+    fs::path log = scratch.dir / "link.log";
     if (run(ld, log) != 0) throw std::runtime_error("linking for " + s.name + " failed:\n" + slurp(log));
+}
+
+// An object (or its assembly, or LLVM IR) for the target, unlinked: the
+// program's compile alone, against the target's headers, so the runtime is
+// not built for it. Position-independent, since what links it may be a PIE.
+inline void buildObject(const Spec& s, const std::string& cppPath, const std::string& outPath,
+                        const BuildOptions& o, const std::string& kind) {
+    Scratch scratch(s);
+    Toolchain tc = findToolchain(scratch.dir, s.triple, s.clangMajor, s.name, scratch.unique);
+    const std::vector<std::string> mode = kind == "assembly" ? std::vector<std::string>{"-S"}
+                                        : kind == "llvm-ir" ? std::vector<std::string>{"-S", "-emit-llvm"}
+                                        : std::vector<std::string>{"-c"};
+    compileFor(s, tc, cppPath, outPath, o, scratch.dir / "compile.log", mode, true);
+}
+
+// A static library for the target: the object above, in an archive.
+inline void buildArchive(const Spec& s, const std::string& cppPath, const std::string& outPath,
+                         const BuildOptions& o) {
+    Scratch scratch(s);
+    Toolchain tc = findToolchain(scratch.dir, s.triple, s.clangMajor, s.name, scratch.unique);
+    const fs::path obj = scratch.dir / "library.o";
+    compileFor(s, tc, cppPath, obj, o, scratch.dir / "compile.log", {"-c"}, true);
+    std::error_code ec;
+    fs::remove(outPath, ec);  // rcs adds to an archive that is there
+    const fs::path log = scratch.dir / "ar.log";
+    if (run({tc.ar, "rcs", outPath, obj.generic_string()}, log) != 0) {
+        throw std::runtime_error("archiving for " + s.name + " failed:\n" + slurp(log));
+    }
 }
 
 }  // namespace target

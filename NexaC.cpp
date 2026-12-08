@@ -302,43 +302,55 @@ static int doBuild(const std::string& dir) {
     } else {
         outBase = (base / entryPath.stem()).string();
     }
-    // "dll": every library is checked before anything is built, so a typo in
-    // the list fails at once instead of after a long build.
-    std::vector<std::pair<fs::path, std::string>> libs; // source, output base
+    // "dll", "staticLib" and "object": every entry is checked before anything
+    // is built, so a typo in a list fails at once instead of after a long build.
+    enum LibKind { Shared, Static, Object };
+    struct Lib { fs::path src; std::string out; LibKind kind; };
+    std::vector<Lib> libs;
     {
         bool bad = false;
         for (const std::string& p : manifest.dllProblems) {
             std::cerr << "[Nexa] Error: nexapkg.json: " << p << "\n";
             bad = true;
         }
-        for (const nexa::pkg::DllSpec& d : manifest.dlls) {
-            fs::path src = base / d.source;
-            if (!fs::exists(src)) {
-                std::cerr << "[Nexa] Error: DLL source not found: " << src.string() << "\n";
-                bad = true;
-                continue;
-            }
-            std::string out;
-            if (!d.output.empty()) {
-                fs::path p(d.output);
-                out = p.is_absolute() ? p.string() : (base / p).string();
-            } else {
-                out = (base / src.stem()).string();
-            }
-            // Two libraries written to one name: the second would replace the first.
-            const std::string key = fs::absolute(out).lexically_normal().string();
-            for (const auto& l : libs) {
-                if (fs::absolute(l.second).lexically_normal().string() == key) {
-                    std::cerr << "[Nexa] Error: nexapkg.json: " << l.first.filename().string() << " and "
-                              << src.filename().string() << " would both be built as " << fs::path(out).filename().string()
-                              << "; name one of them with { \"source\": \"...\", \"output\": \"...\" }\n";
+        auto add = [&](const std::vector<nexa::pkg::DllSpec>& list, LibKind kind) {
+            const char* what = kind == Shared ? "DLL" : kind == Static ? "Static library" : "Object";
+            for (const nexa::pkg::DllSpec& d : list) {
+                fs::path src = base / d.source;
+                if (!fs::exists(src)) {
+                    std::cerr << "[Nexa] Error: " << what << " source not found: " << src.string() << "\n";
                     bad = true;
+                    continue;
                 }
+                std::string out;
+                if (!d.output.empty()) {
+                    fs::path p(d.output);
+                    out = p.is_absolute() ? p.string() : (base / p).string();
+                } else {
+                    out = (base / src.stem()).string();
+                }
+                // Two of a kind written to one name: the second would replace the first.
+                const std::string key = fs::absolute(out).lexically_normal().string();
+                for (const Lib& l : libs) {
+                    if (l.kind == kind && fs::absolute(l.out).lexically_normal().string() == key) {
+                        std::cerr << "[Nexa] Error: nexapkg.json: " << l.src.filename().string() << " and "
+                                  << src.filename().string() << " would both be built as " << fs::path(out).filename().string()
+                                  << "; name one of them with { \"source\": \"...\", \"output\": \"...\" }\n";
+                        bad = true;
+                    }
+                }
+                libs.push_back({src, out, kind});
             }
-            libs.emplace_back(src, out);
-        }
+        };
+        add(manifest.dlls, Shared);
+        add(manifest.staticLibs, Static);
+        add(manifest.objects, Object);
         if (bad) return 1;
     }
+    auto libLabel = [](const Lib& l, const std::string& out) {
+        return std::string(l.kind == Shared ? "The library " : l.kind == Static ? "The static library " : "The object ") +
+               fs::path(out).filename().string();
+    };
 
     int exeRet = step("\"" + entry + "\" -o \"" + outBase + "\"", fs::path(outBase).filename().string());
     if (exeRet != 0) return exeRet;
@@ -346,16 +358,17 @@ static int doBuild(const std::string& dir) {
     // Like "targets": a library that fails does not stop the others, and the
     // build still ends non-zero.
     int libFailed = 0;
-    for (const auto& l : libs) {
+    for (const Lib& l : libs) {
 #ifdef _WIN32
-        const char* libFlag = "--dll";
+        const char* sharedFlag = "--dll";
 #else
-        const char* libFlag = "--shared";
+        const char* sharedFlag = "--shared";
 #endif
         // --preserve-names so dll.call(h, "SaveSettings") uses the Nexa function name.
-        if (step("\"" + l.first.string() + "\" " + libFlag + " --preserve-names -o \"" + l.second + "\"",
-                 "The library " + fs::path(l.second).filename().string()) != 0) {
-            if (libs.size() > 1) std::cerr << "[Nexa] Error: the library " << l.first.filename().string() << " failed\n";
+        const std::string flag = l.kind == Shared ? std::string(sharedFlag) + " --preserve-names"
+                               : l.kind == Static ? "--static-lib" : "--object";
+        if (step("\"" + l.src.string() + "\" " + flag + " -o \"" + l.out + "\"", libLabel(l, l.out)) != 0) {
+            if (libs.size() > 1) std::cerr << "[Nexa] Error: " << libLabel(l, l.out) << " failed\n";
             libFailed++;
         }
     }
@@ -368,15 +381,30 @@ static int doBuild(const std::string& dir) {
     // by the same "NexaC build" that built the host's. Each one is the existing
     // --target / --win / --wasm path, driven from the manifest rather than from
     // a line someone has to remember to type -- so what a project ships is
-    // written down once, next to its name.
+    // written down once, next to its name. The program, and then every library
+    // and object, as for the host.
     //
     // Outputs are suffixed with the target, so they sit beside the host build
     // instead of overwriting it.
     //
-    // A target that fails does not stop the others: a multi-platform build is
+    // A build that fails does not stop the others: a multi-platform build is
     // worth more when it tells you about all of them at once rather than
     // stopping at the first. The exit code is still a failure if any did.
-    int crossFailed = 0;
+    int crossFailed = 0, crossBuilds = 0;
+    auto crossStep = [&](const std::string& args, const std::string& label, const std::string& announce) {
+        crossBuilds++;
+        if (nexaBuildIsCurrent(records / nexaBuildRecordName(args), nexaBuildKey(args, settings))) {
+            std::cout << "[Nexa] " << label << " is up to date\n" << std::flush;
+            return;
+        }
+        // Flushed: the child writes straight to the console, so without this
+        // the announcements all arrive after the builds they announce.
+        std::cout << "[Nexa] " << announce << "\n" << std::flush;
+        if (step(args, label) != 0) {
+            std::cerr << "[Nexa] Error: " << label << " failed\n";
+            crossFailed++;
+        }
+    };
     for (const std::string& t : manifest.targets) {
         std::string low;
         for (char c : t) low += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -385,27 +413,39 @@ static int doBuild(const std::string& dir) {
                          "happens; drop it from the list\n";
             continue;
         }
-        std::string flag;
-        if (low == "wasm" || low == "web" || low == "browser") flag = "--wasm";
-        else if (low == "windows" || low == "win") flag = "--win";
-        else flag = "--target \"" + t + "\"";
+        const bool web = low == "wasm" || low == "web" || low == "browser";
+        const bool win = low == "windows" || low == "win";
+        const std::string flag = web ? "--wasm" : win ? "--win" : "--target \"" + t + "\"";
         const std::string outFor = outBase + "-" + low;
-        const std::string args = "\"" + entry + "\" " + flag + " -o \"" + outFor + "\"";
-        if (nexaBuildIsCurrent(records / nexaBuildRecordName(args), nexaBuildKey(args, settings))) {
-            std::cout << "[Nexa] The " << t << " build is up to date\n" << std::flush;
-            continue;
+        crossStep("\"" + entry + "\" " + flag + " -o \"" + outFor + "\"", "The " + t + " build", "Also building for " + t);
+
+        int skippedShared = 0, skippedWeb = 0;
+        for (const Lib& l : libs) {
+            if (web) { skippedWeb++; continue; }
+            std::string libFlag;
+            if (l.kind == Shared) {
+                // A Windows DLL is what --dll makes, on Windows and from Linux alike.
+                if (!win) { skippedShared++; continue; }
+                libFlag = "--dll --preserve-names";
+            } else {
+                libFlag = flag + (l.kind == Static ? " --static-lib" : " --object");
+            }
+            const std::string out = l.out + "-" + low;
+            crossStep("\"" + l.src.string() + "\" " + libFlag + " -o \"" + out + "\"",
+                      libLabel(l, out) + " for " + t, "Also building " + libLabel(l, out).substr(4) + " for " + t);
         }
-        // Flushed: the child writes straight to the console, so without this
-        // the announcements all arrive after the builds they announce.
-        std::cout << "[Nexa] Also building for " << t << "\n" << std::flush;
-        if (step(args, "The " + t + " build") != 0) {
-            std::cerr << "[Nexa] Error: the " << t << " build failed\n";
-            crossFailed++;
+        if (skippedShared > 0) {
+            std::cerr << "[Nexa] Note: " << skippedShared << " shared librar" << (skippedShared == 1 ? "y" : "ies")
+                      << " in \"dll\" not built for " << t << ": a shared library for an installed platform "
+                         "is not supported yet (its \"staticLib\" and \"object\" entries are built)\n";
+        }
+        if (skippedWeb > 0) {
+            std::cerr << "[Nexa] Note: the " << t << " build is the program only: a browser build has no "
+                         "library or object form\n";
         }
     }
     if (crossFailed > 0) {
-        std::cerr << "[Nexa] " << crossFailed << " of " << manifest.targets.size()
-                  << " extra target(s) failed\n";
+        std::cerr << "[Nexa] " << crossFailed << " of " << crossBuilds << " build(s) for other targets failed\n";
         return 1;
     }
     return 0;
@@ -637,6 +677,12 @@ static std::string findMingwCxx() {
     return "";
 #endif
 }
+
+#ifndef _WIN32
+static bool nexaProgramOnPath(const std::string& name) {
+    return std::system(("command -v " + name + " >/dev/null 2>&1").c_str()) == 0;
+}
+#endif
 
 // Return C++ compiler for cross-compiling to Windows (clang with mingw target, or mingw-g++ fallback).
 static std::string findWindowsCxx() {
@@ -3031,7 +3077,8 @@ static std::string nexaStaticLibCmd(
     bool debugBuild
 ,
     const std::string& mode = "-c",       // -c an object, -S assembly, -S -emit-llvm LLVM IR
-    const std::string& extraFlags = ""
+    const std::string& extraFlags = "",
+    const std::string& arTool = ""       // the archiver, when the host's own is not the one
 ) {
 #ifdef _WIN32
     std::string cmd = cxx;
@@ -3064,6 +3111,7 @@ static std::string nexaStaticLibCmd(
 #else
     std::string ar = "ar";
 #endif
+    if (!arTool.empty()) ar = arTool;
     if (archivePath.empty()) return cmd;  // --object, --assembly, --llvm-ir: the compile is the build
     cmd += " && " + ar + " rcs \"" + archivePath + "\" \"" + objPath + "\"";
     return cmd;
@@ -3317,18 +3365,18 @@ int main(int argc, char* argv[]) {
 #endif
     }
     if (!emitKind.empty()) {
+        // --win and --target say which platform the object is for, so they go with it.
         const char* clash = buildDll ? "--dll" : buildShared ? "--shared" : buildStaticLib ? "--static-lib"
-                          : buildWasm ? "--wasm" : buildWin ? "--win" : runAfterBuild ? "--run"
-                          : noConsole ? "--no-console" : !linkInputs.empty() ? "--link"
-                          : !targetName.empty() ? "--target" : nullptr;
+                          : buildWasm ? "--wasm" : runAfterBuild ? "--run"
+                          : noConsole ? "--no-console" : !linkInputs.empty() ? "--link" : nullptr;
         if (clash) {
             std::cerr << "[Nexa] Error: --" << emitKind << " writes the compiler's own output, which " << clash
                       << " does not apply to\n";
             return 1;
         }
     }
-    if (buildStaticLib && (buildDll || buildShared || buildWin)) {
-        std::cerr << "[Nexa] Error: --static-lib cannot be combined with --dll, --shared, or --win\n";
+    if (buildStaticLib && (buildDll || buildShared)) {
+        std::cerr << "[Nexa] Error: --static-lib cannot be combined with --dll or --shared\n";
         return 1;
     }
     if (buildStaticLib && runAfterBuild) {
@@ -3374,9 +3422,16 @@ int main(int argc, char* argv[]) {
             std::cerr << "[Nexa] Tip: reinstall it with: nexapkg target install " << targetName << " --force\n";
             return 1;
         }
-        if (buildWasm || buildWin || buildDll || buildShared || buildStaticLib || noConsole || !linkInputs.empty()) {
-            std::cerr << "[Nexa] Error: --target builds a program for " << targetName
-                      << " and cannot be combined with --wasm, --win, --dll, --shared, --static-lib, --no-console or --link\n";
+        if (buildDll || buildShared) {
+            std::cerr << "[Nexa] Error: a shared library (" << (buildDll ? "--dll" : "--shared") << ") for "
+                      << targetName << " is not supported yet\n";
+            std::cerr << "[Nexa] Tip: --static-lib and --object build for it: NexaC file.nxa --target "
+                      << targetName << " --static-lib\n";
+            return 1;
+        }
+        if (buildWasm || buildWin || noConsole) {
+            std::cerr << "[Nexa] Error: --target builds for " << targetName
+                      << " and cannot be combined with --wasm, --win or --no-console\n";
             return 1;
         }
         if (runAfterBuild) {
@@ -3402,6 +3457,13 @@ int main(int argc, char* argv[]) {
 
     std::string cppPath;
     std::string exePath;
+    // A static library is a .lib for Windows and a .a for everything else -- the
+    // platform it is built for, which --win and --target name, not this machine.
+#ifdef _WIN32
+    const bool libForWindows = !buildTarget;
+#else
+    const bool libForWindows = buildWin;
+#endif
     // --run normally builds to a temp file and deletes it afterwards. A debug build exists to be
     // inspected, so --debug --run keeps the binary at its normal output path instead.
     bool useTempExe = runAfterBuild && !debugBuild;
@@ -3444,11 +3506,7 @@ int main(int argc, char* argv[]) {
                 exePath += ".so";
 #endif
             } else if (buildStaticLib) {
-#ifdef _WIN32
-                exePath += ".lib";
-#else
-                exePath += ".a";
-#endif
+                exePath += libForWindows ? ".lib" : ".a";
             } else if (!emitKind.empty()) {
                 exePath += emitKind == "object" ? ".o" : emitKind == "assembly" ? ".s" : ".ll";
             } else if (buildWin) {
@@ -3467,17 +3525,18 @@ int main(int argc, char* argv[]) {
                 exePath += ".so";
 #endif
             } else if (buildStaticLib) {
-#ifdef _WIN32
-                if (exePath.size() < 4 || exePath.substr(exePath.size() - 4) != ".lib") exePath += ".lib";
-#else
-                if (exePath.size() < 2 || exePath.substr(exePath.size() - 2) != ".a") exePath += ".a";
-#endif
+                if (libForWindows) {
+                    if (exePath.size() < 4 || exePath.substr(exePath.size() - 4) != ".lib") exePath += ".lib";
+                } else if (exePath.size() < 2 || exePath.substr(exePath.size() - 2) != ".a") {
+                    exePath += ".a";
+                }
             }
             // -o names the file; one with no extension gets the kind's own.
             if (!emitKind.empty() && std::filesystem::path(exePath).extension().empty()) {
                 exePath += emitKind == "object" ? ".o" : emitKind == "assembly" ? ".s" : ".ll";
             }
-            if (buildWin && (exePath.size() < 4 || exePath.substr(exePath.size() - 4) != ".exe")) {
+            if (buildWin && !buildStaticLib && emitKind.empty() &&
+                (exePath.size() < 4 || exePath.substr(exePath.size() - 4) != ".exe")) {
                 exePath += ".exe";
             }
 #ifdef _WIN32
@@ -3852,8 +3911,11 @@ int main(int argc, char* argv[]) {
                 bo.extraFlags.push_back("-masm=intel");
             }
             for (const std::string& m : modules.enabledModules()) bo.modules.push_back(m);
+            for (const std::string& f : linkInputs) bo.linkInputs.push_back(std::filesystem::absolute(f).generic_string());
             try {
-                nexa::target::buildProgram(targetSpec, cppPath, exePath, bo);
+                if (buildStaticLib) nexa::target::buildArchive(targetSpec, cppPath, exePath, bo);
+                else if (!emitKind.empty()) nexa::target::buildObject(targetSpec, cppPath, exePath, bo, emitKind);
+                else nexa::target::buildProgram(targetSpec, cppPath, exePath, bo);
             } catch (...) {
                 if (!debugBuild) std::remove(cppPath.c_str());
                 throw;
@@ -3861,7 +3923,9 @@ int main(int argc, char* argv[]) {
             if (!debugBuild) std::remove(cppPath.c_str());
             buildInputs.push_back((targetSpec.dir / "target.json").string());
             nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
-            std::cout << "[Nexa] Build successful! " << exePath << " (for " << targetSpec.name << ")\n";
+            const char* what = buildStaticLib ? "Static library: " : emitKind == "object" ? "Object file: "
+                             : emitKind == "assembly" ? "Assembly: " : emitKind == "llvm-ir" ? "LLVM IR: " : "";
+            std::cout << "[Nexa] Build successful! " << what << exePath << " (for " << targetSpec.name << ")\n";
             return 0;
         }
 
@@ -3943,6 +4007,20 @@ int main(int argc, char* argv[]) {
             }
 #endif
             std::cout << "[Nexa] Compiling with " << nexaCxxDisplayName(cxx) << " (shared library)...\n";
+        } else if ((buildStaticLib || !emitKind.empty()) && buildWin) {
+#ifdef _WIN32
+            cxx = findWindowsCxxNative();
+#else
+            cxx = findWindowsCxx();
+            if (!cxx.empty() && cxx.find("clang") != std::string::npos) targetFlags = " -target x86_64-w64-mingw32";
+#endif
+            if (cxx.empty()) {
+                std::cerr << "[Nexa] Error: clang++ or mingw-w64 required for --win. Install: apt install clang mingw-w64\n";
+                return 1;
+            }
+            std::cout << "[Nexa] Compiling with " << nexaCxxDisplayName(cxx) << " (Windows "
+                      << (buildStaticLib ? "static library" : emitKind == "object" ? "object file"
+                          : emitKind == "assembly" ? "assembly" : "LLVM IR") << ")...\n";
         } else if (buildStaticLib || !emitKind.empty()) {
 #ifdef _WIN32
             cxx = findWindowsCxxNative();
@@ -4167,10 +4245,20 @@ int main(int argc, char* argv[]) {
         const bool asmIntelFlag = usage.asmIntel && (hostX86 || buildWin) && cxx.find("clang") != std::string::npos;
         if (asmIntelFlag) targetFlags += " -masm=intel";
 
+        // A Windows archive made on Linux: the host's GNU ar may not read a COFF
+        // object's symbols, so the archiver that comes with the cross compiler.
+        std::string crossAr;
+#ifndef _WIN32
+        if (buildWin && buildStaticLib) {
+            const std::string mingwAr = "x86_64-w64-mingw32-ar";
+            crossAr = nexaProgramOnPath(mingwAr) || !nexaProgramOnPath("llvm-ar") ? mingwAr : std::string("llvm-ar");
+        }
+#endif
         if (buildStaticLib) {
             std::string objPath = cppPath.substr(0, cppPath.size() - 4) + ".o";
+            std::remove(exePath.c_str());  // rcs adds to an archive that is there
             std::string cmd = nexaStaticLibCmd(cxx, cppPath, objPath, exePath, opt, noExceptions, noRtti, debugBuild,
-                                               "-c", asmIntelFlag ? " -masm=intel" : "");
+                                               "-c", targetFlags, crossAr);
             int ret = std::system(cmd.c_str());
             if (!debugBuild) std::remove(cppPath.c_str());  // debug: the archive's DWARF points at it
             std::remove(objPath.c_str());
@@ -4178,6 +4266,7 @@ int main(int argc, char* argv[]) {
                 std::cerr << "[Nexa] Static library build failed.\n";
                 return 1;
             }
+            nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
             std::cout << "[Nexa] Build successful! Static library: " << exePath << "\n";
             std::cout << "[Nexa] Link it into an executable with: NexaC <main.nxa> --link \"" << exePath << "\" -o <exe>\n";
             std::cout << "[Nexa] Call its exported functions from main via inline_cpp (declare 'extern \"C\" ...').\n";
@@ -4195,13 +4284,14 @@ int main(int argc, char* argv[]) {
             }
             const std::string mode = emitKind == "object" ? "-c" : emitKind == "assembly" ? "-S" : "-S -emit-llvm";
             std::string cmd = nexaStaticLibCmd(cxx, cppPath, exePath, "", opt, noExceptions, noRtti, debugBuild, mode,
-                                               asmIntelFlag ? " -masm=intel" : "");
+                                               targetFlags);
             int ret = std::system(cmd.c_str());
             if (!debugBuild) std::remove(cppPath.c_str());  // debug: the object's DWARF points at it
             if (ret != 0) {
                 std::cerr << "[Nexa] Build failed.\n";
                 return 1;
             }
+            nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
             const char* what = emitKind == "object" ? "Object file" : emitKind == "assembly" ? "Assembly" : "LLVM IR";
             std::cout << "[Nexa] Build successful! " << what << ": " << exePath << "\n";
             if (emitKind == "object" && hasMain) {

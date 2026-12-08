@@ -121,7 +121,14 @@ expect "own errors"         "Source written"                   nexac "$WORK/own.
 
 expect "--run"              "cannot run a program built for fixture" nexac "$WORK/io.nxa" --target fixture --run
 expect "with --wasm"        "cannot be combined with --wasm"   nexac "$WORK/io.nxa" --target fixture --wasm
-expect "with --dll"         "cannot be combined with"          nexac "$WORK/io.nxa" --target fixture --dll
+expect "with --win"         "cannot be combined with --wasm, --win" nexac "$WORK/io.nxa" --target fixture --win
+# A shared library for an installed platform is not built yet; a static library
+# and an object are, and the refusal says so.
+expect "with --dll"         "shared library (--dll) for fixture is not supported yet" nexac "$WORK/io.nxa" --target fixture --dll
+expect "with --shared"      "shared library (--shared) for fixture is not supported yet" nexac "$WORK/io.nxa" --target fixture --shared
+expect "dll: what does"     "--target fixture --static-lib"    nexac "$WORK/io.nxa" --target fixture --dll
+expect "with --static-lib"  "Source written"                   nexac "$WORK/io.nxa" --target fixture --static-lib --source "$WORK/sl.cpp"
+expect "with --object"      "Source written"                   nexac "$WORK/io.nxa" --target fixture --object --source "$WORK/ob.cpp"
 
 # --- a target.json that is wrong ----------------------------------------------------
 

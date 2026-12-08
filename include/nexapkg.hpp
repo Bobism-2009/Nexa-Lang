@@ -233,7 +233,8 @@ static std::vector<std::string> topStringArray(const std::string& s, const std::
     return findStringArray("\"" + key + "\"" + s.substr(i), key);
 }
 
-// One shared library "NexaC build" makes: "dll" in nexapkg.json.
+// One library or object "NexaC build" makes: an entry of "dll", "staticLib"
+// or "object" in nexapkg.json.
 struct DllSpec {
     std::string source; // the .nxa, relative to the project
     std::string output; // base name or path; empty means the source's stem
@@ -257,7 +258,13 @@ struct Manifest {
     // the manifest keeps the list -- and its layout -- even when it is malformed.
     std::string dllRaw;
     std::string dllOutputRaw;
-    // What is wrong with "dll", one line each; "NexaC build" refuses to go on.
+    // "staticLib" (.lib / .a archives) and "object" (.o files): the same shapes
+    // as "dll", without a separate "...Output" key. Like "dll", each is built
+    // for this machine and for every entry of "targets".
+    std::vector<DllSpec> staticLibs, objects;
+    std::string staticLibRaw, objectRaw;
+    // What is wrong with "dll", "staticLib" or "object", one line each;
+    // "NexaC build" refuses to go on.
     std::vector<std::string> dllProblems;
     // Build settings live here rather than behind command-line flags: how a
     // project is built is a property of the project, not of the line someone
@@ -315,42 +322,37 @@ struct Manifest {
     }
 };
 
-static void readDlls(const std::string& content, Manifest& m) {
-    m.dlls.clear();
-    m.dllProblems.clear();
-    m.dllRaw.clear();
-    m.dllOutputRaw.clear();
-    std::string dllOutput;
-    size_t o = findTopKey(content, "dllOutput");
-    if (o != std::string::npos) {
-        while (o < content.size() && jsonSpace(content[o])) o++;
-        m.dllOutputRaw = content.substr(o, jsonValueEnd(content, o) - o);
-        if (o < content.size() && content[o] == '"') parseJsonString(content, o, dllOutput);
-        else m.dllProblems.push_back("\"dllOutput\" must be a string");
-    }
-    size_t i = findTopKey(content, "dll");
+// A "dll", "staticLib" or "object" value: one path, or a list of paths and
+// { "source", "output" } objects. single is the output a lone path gets ("dllOutput").
+static void readBuildList(const std::string& content, const std::string& key, const std::string& single,
+                          bool singleGiven, std::vector<DllSpec>& out, std::string& raw,
+                          std::vector<std::string>& problems) {
+    out.clear();
+    raw.clear();
+    const std::string q = "\"" + key + "\"";
+    size_t i = findTopKey(content, key);
     if (i == std::string::npos) {
-        if (o != std::string::npos) m.dllProblems.push_back("\"dllOutput\" names a library, but there is no \"dll\"");
+        if (singleGiven) problems.push_back("\"" + key + "Output\" names a library, but there is no " + q);
         return;
     }
     while (i < content.size() && jsonSpace(content[i])) i++;
     const size_t end = jsonValueEnd(content, i);
-    m.dllRaw = content.substr(i, end - i);
+    raw = content.substr(i, end - i);
     if (i < content.size() && content[i] == '"') {
         DllSpec d;
         parseJsonString(content, i, d.source);
-        d.output = dllOutput;
-        if (d.source.empty()) m.dllProblems.push_back("\"dll\" is empty");
-        else m.dlls.push_back(d);
+        d.output = single;
+        if (d.source.empty()) problems.push_back(q + " is empty");
+        else out.push_back(d);
         return;
     }
     if (i >= content.size() || content[i] != '[') {
-        m.dllProblems.push_back("\"dll\" must be a path or a list of them");
+        problems.push_back(q + " must be a path or a list of them");
         return;
     }
-    if (o != std::string::npos) {
-        m.dllProblems.push_back("\"dllOutput\" goes with a single \"dll\"; in a list, name each one with "
-                                "{ \"source\": \"...\", \"output\": \"...\" }");
+    if (singleGiven) {
+        problems.push_back("\"" + key + "Output\" goes with a single " + q + "; in a list, name each one with "
+                           "{ \"source\": \"...\", \"output\": \"...\" }");
     }
     i++;
     int n = 0;
@@ -367,19 +369,35 @@ static void readDlls(const std::string& content, Manifest& m) {
             d.source = topStringField(obj, "source");
             d.output = topStringField(obj, "output");
         } else {
-            m.dllProblems.push_back("\"dll\" entry " + std::to_string(n) +
-                                    " must be a path or { \"source\": \"...\", \"output\": \"...\" }");
+            problems.push_back(q + " entry " + std::to_string(n) +
+                               " must be a path or { \"source\": \"...\", \"output\": \"...\" }");
             i = itemEnd;
             continue;
         }
         i = itemEnd;
         if (d.source.empty()) {
-            m.dllProblems.push_back("\"dll\" entry " + std::to_string(n) + " has no \"source\"");
+            problems.push_back(q + " entry " + std::to_string(n) + " has no \"source\"");
             continue;
         }
-        m.dlls.push_back(d);
+        out.push_back(d);
     }
-    if (n == 0) m.dllProblems.push_back("\"dll\" is an empty list");
+    if (n == 0) problems.push_back(q + " is an empty list");
+}
+
+static void readDlls(const std::string& content, Manifest& m) {
+    m.dllProblems.clear();
+    m.dllOutputRaw.clear();
+    std::string dllOutput;
+    size_t o = findTopKey(content, "dllOutput");
+    if (o != std::string::npos) {
+        while (o < content.size() && jsonSpace(content[o])) o++;
+        m.dllOutputRaw = content.substr(o, jsonValueEnd(content, o) - o);
+        if (o < content.size() && content[o] == '"') parseJsonString(content, o, dllOutput);
+        else m.dllProblems.push_back("\"dllOutput\" must be a string");
+    }
+    readBuildList(content, "dll", dllOutput, o != std::string::npos, m.dlls, m.dllRaw, m.dllProblems);
+    readBuildList(content, "staticLib", "", false, m.staticLibs, m.staticLibRaw, m.dllProblems);
+    readBuildList(content, "object", "", false, m.objects, m.objectRaw, m.dllProblems);
 }
 
 static bool readManifest(const fs::path& path, Manifest& m) {
@@ -433,6 +451,8 @@ static void writeManifest(const fs::path& path, const Manifest& m) {
     if (!m.output.empty()) out << "  \"output\": \"" << jsonEscape(m.output) << "\",\n";
     if (!m.dllRaw.empty()) out << "  \"dll\": " << m.dllRaw << ",\n";
     if (!m.dllOutputRaw.empty()) out << "  \"dllOutput\": " << m.dllOutputRaw << ",\n";
+    if (!m.staticLibRaw.empty()) out << "  \"staticLib\": " << m.staticLibRaw << ",\n";
+    if (!m.objectRaw.empty()) out << "  \"object\": " << m.objectRaw << ",\n";
     if (!m.x11.empty()) out << "  \"x11\": \"" << jsonEscape(m.x11) << "\",\n";
     if (!m.targets.empty()) {
         out << "  \"targets\": [";

@@ -2846,7 +2846,8 @@ PACKAGES (nexapkg)
 
   Files:
     nexapkg.json   - Manifest: { "name", "entry", "output", "dll", "dllOutput",
-                     "x11", "targets", "assets", "dependencies": { "include/path": "source" } }
+                     "staticLib", "object", "x11", "targets", "assets",
+                     "dependencies": { "include/path": "source" } }
     dll / dllOutput - Optional. NexaC build also compiles that .nxa as a .dll (Windows),
                       .dylib (macOS), or .so (Linux), with names preserved for dll.call.
                       Named after the .nxa unless "dllOutput" names it:
@@ -2862,8 +2863,23 @@ PACKAGES (nexapkg)
                       "source", or two libraries that would get the same name stop
                       the build at once. A library that fails to compile does not
                       stop the others; the build still ends non-zero.
-                      Libraries are built for this machine only: the builds in
-                      "targets" are programs.
+                      Each library is also built for every platform in "targets"
+                      that can take one: for "windows" a .dll (from Linux too).
+                      A shared library for an installed platform (arm64-linux,
+                      mips32-linux) is not supported yet, and is left out with a
+                      note rather than failing the build.
+    staticLib       - Optional. Static libraries (.lib on Windows, .a elsewhere),
+                      in the shapes "dll" takes -- one path, or a list of paths
+                      and { "source", "output" } -- without a separate output key:
+                        "staticLib": ["src/math.nxa", { "source": "src/net.nxa", "output": "net" }]
+                      Built for this machine and for every platform in "targets"
+                      but "wasm": a .lib for "windows", a .a for an installed
+                      platform. Link one into a program with --link, and declare
+                      its functions there with extern fn.
+    object          - Optional. Object files (.o), the same way:
+                        "object": "src/math.nxa"
+                      A source with fn main() keeps its main; one without is a
+                      library's object, each fn exported by its C name.
     targets         - Optional. Other platforms "NexaC build" should produce as
                       well as this machine's, so what a project ships is written
                       down beside its name instead of being a command somebody
@@ -2878,6 +2894,10 @@ PACKAGES (nexapkg)
                       Each one lands beside the host build with the target in its
                       name: output "app" gives app.exe or app, app-windows.exe,
                       app-arm64-linux, app-wasm.html and app-wasm.js.
+                      The libraries and objects follow: a staticLib "math" for
+                      arm64-linux is math-arm64-linux.a, a dll "plugin" for
+                      windows plugin-windows.dll. A "wasm" build is the program
+                      only -- a browser build has no library or object form.
                       A target that fails does not stop the rest -- a
                       multi-platform build is worth more when it reports all of
                       them at once -- but the build still exits non-zero.

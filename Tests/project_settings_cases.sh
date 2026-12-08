@@ -309,6 +309,71 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# staticLib / object: archives and objects, in the shapes "dll" takes.
+# ---------------------------------------------------------------------------
+kinds_manifest() {  # kinds_manifest <staticLib-value> <object-value>
+    printf '{\n  "name": "proj",\n  "entry": "src/main.nxa",\n  "output": "app",\n  "staticLib": %s,\n  "object": %s,\n  "dependencies": {}\n}\n' \
+        "$1" "$2" > "$WORK/proj/nexapkg.json"
+}
+has_ar() { [ -f "$WORK/proj/$1.lib" ] || [ -f "$WORK/proj/$1.a" ]; }
+kinds_manifest '["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "Bee" }]' '[{ "source": "src/lib/A.nxa", "output": "Aobj" }]'
+rm -f "$WORK/proj"/A.* "$WORK/proj"/Bee.* "$WORK/proj"/Aobj.*
+out=$(cd "$WORK/proj" && "$NEXAC" build . 2>&1)
+if [ $? -ne 0 ]; then
+    echo "FAIL staticLib/object: the build failed"
+    printf '%s\n' "$out" | sed 's/^/  /' | tail -5
+    fails=$((fails + 1))
+elif ! has_ar A || ! has_ar Bee || [ ! -f "$WORK/proj/Aobj.o" ]; then
+    echo "FAIL staticLib/object: not everything listed was built"
+    ls "$WORK/proj" | sed 's/^/  /'
+    fails=$((fails + 1))
+else
+    echo "ok staticLib/object: each archive and object is built under its own name"
+fi
+# A second build has nothing to do.
+out=$(cd "$WORK/proj" && "$NEXAC" build . 2>&1)
+if [ "$(printf '%s\n' "$out" | grep -c 'up to date')" -ne 4 ]; then
+    echo "FAIL staticLib/object: a second build rebuilt something"
+    printf '%s\n' "$out" | sed 's/^/  /' | tail -8
+    fails=$((fails + 1))
+else
+    echo "ok staticLib/object: a second build is up to date"
+fi
+
+kinds_bad() {  # kinds_bad <label> <staticLib-value> <object-value> <text-the-error-names>
+    kinds_manifest "$2" "$3"
+    rm -f "$WORK/proj"/app "$WORK/proj"/app.exe
+    out=$(cd "$WORK/proj" && "$NEXAC" build . 2>&1)
+    if [ $? -eq 0 ]; then
+        echo "FAIL staticLib/object: $1 built anyway"
+        fails=$((fails + 1))
+    elif ! printf '%s\n' "$out" | grep -qF "$4"; then
+        echo "FAIL staticLib/object: $1 failed without saying \"$4\""
+        printf '%s\n' "$out" | sed 's/^/  /' | tail -5
+        fails=$((fails + 1))
+    elif [ -f "$WORK/proj/app" ] || [ -f "$WORK/proj/app.exe" ]; then
+        echo "FAIL staticLib/object: $1 failed only after building the program"
+        fails=$((fails + 1))
+    else
+        echo "ok staticLib/object: $1 is refused before building"
+    fi
+}
+kinds_bad "a missing archive source" '"src/lib/Nope.nxa"' '"src/lib/A.nxa"' "Static library source not found"
+kinds_bad "an empty object list" '"src/lib/A.nxa"' '[]' "\"object\" is an empty list"
+kinds_bad "two archives with one name" '["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "A" }]' '"src/lib/A.nxa"' "would both be built as"
+
+kinds_manifest '["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "Bee" }]' '[{ "source": "src/lib/A.nxa", "output": "Aobj" }]'
+(cd "$WORK/proj" && "$NEXAC" nexapkg add "file:../dep" . > "$WORK/a4.log" 2>&1)
+if grep -qF '"staticLib": ["src/lib/A.nxa", { "source": "src/lib/B.nxa", "output": "Bee" }]' "$WORK/proj/nexapkg.json" &&
+   grep -qF '"object": [{ "source": "src/lib/A.nxa", "output": "Aobj" }]' "$WORK/proj/nexapkg.json"; then
+    echo "ok staticLib/object: both lists survive nexapkg rewriting the manifest"
+else
+    echo "FAIL staticLib/object: a list was changed when nexapkg rewrote the manifest"
+    sed 's/^/  /' "$WORK/proj/nexapkg.json"
+    fails=$((fails + 1))
+fi
+
+# ---------------------------------------------------------------------------
 # rebuild: only what changed.
 # ---------------------------------------------------------------------------
 INC="$WORK/inc"

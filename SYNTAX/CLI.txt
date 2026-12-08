@@ -23,7 +23,8 @@ USAGE
 
   NexaC build [dir]
     Builds the project nexapkg.json describes: the program, each library in
-    "dll", and each platform in "targets". Only what changed is built again:
+    "dll" and "staticLib", each object in "object", and all of them again for
+    each platform in "targets". Only what changed is built again:
     a step whose files are all as they were is skipped with "... is up to
     date". A step is rebuilt when any of these changed: its .nxa, a file it
     #includes (packages and C++ headers too), a --link input or shader it
@@ -146,7 +147,9 @@ OPTIONS
                   builds target native gdb/lldb, not the browser DWARF workflow.
   --dll     Build Windows .dll (default: -Os; link with strip for size)
   --shared  Build .dylib (macOS) or .so (Linux)
-  --static-lib  Build a static archive: .a (Linux) / .lib (Windows)
+  --static-lib  Build a static archive: .a (Linux) / .lib (Windows). With
+                --win it is a Windows .lib, from Linux too; with --target, a .a
+                for that platform.
   --object, -c    Write an object file (.o) and stop before linking. A file
                   with fn main() keeps its main, for your own linker
                   (clang++ prog.o -static -o prog); a file without one is a
@@ -156,8 +159,9 @@ OPTIONS
   --assembly, -S  Write the generated assembly (.s) instead
   --llvm-ir       Write LLVM IR (.ll) instead; needs clang. Alias: --emit-llvm
                   These three take --small and --debug (which keeps the
-                  .debug.cpp beside the output), and not --run, --link,
-                  --dll, --shared, --static-lib, --win, --wasm or --target.
+                  .debug.cpp beside the output), and --win or --target to
+                  build for another platform; not --run, --link, --dll,
+                  --shared, --static-lib or --wasm.
   --win     Build Windows .exe (mingw-w64 from Linux)
   --wasm    Build WebAssembly (em++, or WASI-SDK when em++ is absent).
             If the WASM toolchain is missing, a popup asks to install Emscripten.
@@ -218,9 +222,21 @@ OPTIONS
             The target lists the std modules it supports, and a program
             using any other is refused by name before anything is compiled.
             The output is named without .exe, since it is not a Windows
-            program. Cannot be combined with --run (this machine cannot run
-            it), --wasm, --win, --dll, --shared, --static-lib, --no-console
-            or --link. --source works, and writes the C++ for that platform.
+            program. With --static-lib it builds a .a for the platform, and
+            with --object (or --assembly, --llvm-ir) its object: a compile
+            against the target's headers, so the runtime is not built for
+            them, position-independent so a PIE can link them too.
+            --link puts such archives and objects into a program for the
+            same target:
+              NexaC lib.nxa --target arm64-linux --static-lib -o lib
+              NexaC main.nxa --target arm64-linux --link lib.a -o app
+            A shared library (--dll, --shared) for a target is not
+            supported yet: the targets are built against musl as static
+            programs, and a .so made that way could not be loaded by the
+            glibc programs of a Raspberry Pi or Ubuntu.
+            Cannot be combined with --run (this machine cannot run it),
+            --wasm, --win or --no-console. --source works, and writes the
+            C++ for that platform.
             Needs clang (LLVM) built with the target CPU's backend: NexaC uses
             the first clang it finds that has it and is new enough (from
             NEXA_TARGET_CLANG, PATH, then the usual install places, MSYS2's
