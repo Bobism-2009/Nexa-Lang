@@ -371,18 +371,25 @@ public:
         return hasCppHeader_;
     }
 
-    // C code the program includes (#include "lib.c", or a C header's own functions),
-    // compiled by the C compiler and linked in. path is the file; text, when set, is
-    // what to compile in its place (a header with its static functions renamed).
+    // C and C++ code the program includes (#include "lib.c", a C header's own
+    // functions, the lib.cpp beside an #include "lib.hpp"), compiled on its own and
+    // linked in. path is the file; text, when set, is what to compile in its place (a
+    // header with its static functions renamed); cpp: C++ rather than C.
     struct CUnit {
         std::string path;
         std::string text;
+        bool cpp = false;
     };
-    void addCUnit(const std::string& path, const std::string& text) {
+    void addCUnit(const std::string& path, const std::string& text, bool cpp = false) {
         for (const CUnit& u : cUnits_) {
             if (u.path == path) return;
         }
-        cUnits_.push_back({path, text});
+        cUnits_.push_back({path, text, cpp});
+    }
+    // C++ the program includes throws, catches or asks for a type at run time: the
+    // program is built with exceptions and RTTI, as for such inline_cpp!.
+    void noteCxxRuntime() {
+        inlineCppNeedsCxxRuntime_ = true;
     }
     const std::vector<CUnit>& cUnits() const {
         return cUnits_;

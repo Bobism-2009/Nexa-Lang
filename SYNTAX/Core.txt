@@ -313,6 +313,20 @@ C / C++ HEADERS (call functions from a header — no extern fn, no inline_cpp)
     - A call into a C file's function is not inlined into the program, as a call
       into any separately compiled code: about a nanosecond a call.
 
+  C++ FILES
+    #include "lib.hpp"   a C++ header; lib.cpp (or .cc, .cxx) beside it is compiled
+                         and linked in
+    #include "lib.cpp"   with lib.hpp or lib.h beside it: that header, and lib.cpp
+                         compiled on its own; with none, lib.cpp goes into the program
+                         as it is (it is C++ already)
+
+    - A plain-looking lib.h with a lib.cpp beside it (and no lib.c) is C++'s: its
+      functions are called by their C++ names.
+    - A C++ header or file that uses throw, try/catch, dynamic_cast or typeid has
+      the program built with exceptions and RTTI; one that uses none of them, not.
+    - The builds a C file has (native, --win, --target, --wasm, --static-lib), and
+      NEXA_CXXFLAGS for the .cpp files' compile.
+
   Namespaces use `::` (same as C++). Methods and fields on header types use `.` / `->`.
   Give header types an explicit type: let x: ns::Box = …  or  let p: Point = …
   Nexa strings passed into C/C++ become .c_str(). String literals are already C strings.

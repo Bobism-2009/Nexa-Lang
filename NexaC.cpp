@@ -3089,6 +3089,7 @@ static std::string nexaBuildCompileCmd(
 struct NexaCFile {
     std::string src, dir;
     bool temp = false;
+    bool cpp = false;
 };
 static std::vector<NexaCFile> nexaCFiles(const std::vector<nexa::Modules::CUnit>& units, const std::string& base) {
     std::vector<NexaCFile> out;
@@ -3096,6 +3097,7 @@ static std::vector<NexaCFile> nexaCFiles(const std::vector<nexa::Modules::CUnit>
         NexaCFile f;
         f.dir = std::filesystem::path(units[k].path).parent_path().string();
         f.src = units[k].path;
+        f.cpp = units[k].cpp;
         if (!units[k].text.empty()) {
             f.src = base + ".c" + std::to_string(k) + ".c";
             f.temp = true;
@@ -3106,12 +3108,13 @@ static std::vector<NexaCFile> nexaCFiles(const std::vector<nexa::Modules::CUnit>
     return out;
 }
 
-// Each compiled as C by the program's own compiler (-x c: clang++, g++ and em++
-// all take it), with the program's target and optimization flags. The objects are
-// added to objs, for the link. False when one does not compile; its errors are
-// the compiler's, about the user's C file.
+// Each compiled by the program's own compiler (-x c for C: clang++, g++ and em++
+// all take it), with the program's target and optimization flags; C++ with its
+// exception and RTTI settings too. The objects are added to objs, for the link.
+// False when one does not compile; its errors are the compiler's, about the user's file.
 static bool nexaCompileCFiles(const std::vector<NexaCFile>& files, const std::string& cxx,
-                              const std::string& flags, const std::string& base, std::vector<std::string>& objs) {
+                              const std::string& flags, const std::string& cxxFlags, const std::string& base,
+                              std::vector<std::string>& objs) {
     for (size_t k = 0; k < files.size(); k++) {
         const std::string obj = base + ".c" + std::to_string(k) + ".o";
 #ifdef _WIN32
@@ -3119,14 +3122,15 @@ static bool nexaCompileCFiles(const std::vector<NexaCFile>& files, const std::st
 #else
         std::string cmd = "\"" + cxx + "\"";
 #endif
-        cmd += flags + " -x c -c \"" + files[k].src + "\" -I\"" + files[k].dir + "\" -o \"" + obj + "\"";
-        if (const char* cf = std::getenv("NEXA_CFLAGS")) {
+        cmd += flags + (files[k].cpp ? cxxFlags + " -x c++" : std::string(" -x c")) + " -c \"" + files[k].src +
+               "\" -I\"" + files[k].dir + "\" -o \"" + obj + "\"";
+        if (const char* cf = std::getenv(files[k].cpp ? "NEXA_CXXFLAGS" : "NEXA_CFLAGS")) {
             cmd += " ";
             cmd += cf;
         }
         if (std::system(cmd.c_str()) != 0) {
             std::cerr << "[Nexa] Error: " << (files[k].temp ? "the functions of a C header" : files[k].src)
-                      << " did not compile as C\n";
+                      << (files[k].cpp ? " did not compile\n" : " did not compile as C\n");
             return false;
         }
         objs.push_back(obj);
@@ -3986,13 +3990,13 @@ int main(int argc, char* argv[]) {
             for (const std::string& f : linkInputs) bo.linkInputs.push_back(std::filesystem::absolute(f).generic_string());
             if (!modules.cUnits().empty() && !emitKind.empty()) {
                 std::remove(cppPath.c_str());
-                std::cerr << "[Nexa] Error: a program that includes C files is more than one object; "
+                std::cerr << "[Nexa] Error: a program that includes C or C++ source files is more than one object; "
                              "build it as a static library (--static-lib) instead of --"
                           << emitKind << "\n";
                 return 1;
             }
             const std::vector<NexaCFile> cFiles = nexaCFiles(modules.cUnits(), cppPath);
-            for (const NexaCFile& f : cFiles) bo.cFiles.emplace_back(f.src, f.dir);
+            for (const NexaCFile& f : cFiles) bo.cFiles.push_back({f.src, f.dir, f.cpp});
             struct NexaRemoveTemps {
                 const std::vector<NexaCFile>& files;
                 ~NexaRemoveTemps() { for (const NexaCFile& f : files) if (f.temp) std::remove(f.src.c_str()); }
@@ -4190,7 +4194,7 @@ int main(int argc, char* argv[]) {
         if (!modules.cUnits().empty()) {
             if (!emitKind.empty()) {
                 std::remove(cppPath.c_str());
-                std::cerr << "[Nexa] Error: a program that includes C files is more than one object; "
+                std::cerr << "[Nexa] Error: a program that includes C or C++ source files is more than one object; "
                              "build it as a static library (--static-lib) instead of --"
                           << emitKind << "\n";
                 return 1;
@@ -4200,7 +4204,8 @@ int main(int argc, char* argv[]) {
 #ifndef _WIN32
             if (buildShared || buildStaticLib) cflags += " -fPIC";
 #endif
-            const bool ok = nexaCompileCFiles(cFiles, buildWasm ? wasmTool.cxx : cxx, cflags, cppPath, cObjs);
+            const std::string cxxflags = std::string(noExceptions ? " -fno-exceptions" : "") + (noRtti ? " -fno-rtti" : "");
+            const bool ok = nexaCompileCFiles(cFiles, buildWasm ? wasmTool.cxx : cxx, cflags, cxxflags, cppPath, cObjs);
             for (const NexaCFile& f : cFiles) if (f.temp) std::remove(f.src.c_str());
             if (!ok) {
                 for (const std::string& o : cObjs) std::remove(o.c_str());

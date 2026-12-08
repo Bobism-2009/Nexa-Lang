@@ -91,6 +91,12 @@ C FILES (.c)
   - Compiled as C and linked in; its functions, types and globals are usable from Nexa.
     See SYNTAX/Core.txt (C FILES).
 
+C++ FILES (.cpp, .cc, .cxx)
+  #include "lib.cpp"
+  - With a header beside it, the header is what the program sees and lib.cpp is
+    compiled and linked in; without one, it goes into the program as it is.
+  - #include "lib.hpp" also compiles a lib.cpp beside it. See SYNTAX/Core.txt (C++ FILES).
+
 FILE INCLUDES (quotes)
   #include "file.nxa"
   #include "lib/utils.nxa"

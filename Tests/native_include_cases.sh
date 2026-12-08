@@ -1,6 +1,7 @@
 #!/bin/sh
-# C files in a Nexa program: #include "lib.h" with lib.c beside it, a header-only
-# C library, and #include "lib.c" on its own.
+# C and C++ files in a Nexa program: #include "lib.h" with lib.c beside it, a
+# header-only C library, #include "lib.c" on its own; and for C++ the same with
+# lib.hpp and lib.cpp, #include "lib.cpp", and a header that throws.
 #
 # The program is C++, and C is not C++: before this, a C header's code was
 # compiled as C++ (malloc without a cast, restrict, designated initializers in
@@ -9,7 +10,7 @@
 # never found at the link. Now C is compiled as C and the program sees its
 # declarations under extern "C".
 #
-#   sh Tests/c_include_cases.sh [path-to-NexaC]
+#   sh Tests/native_include_cases.sh [path-to-NexaC]
 
 set -u
 
@@ -97,6 +98,72 @@ if [ "$out" = "17 " ] && grep -q '#include ".*cpp.h"' mixed.cpp && grep -q '#inc
 then pass "a C++ header, and one written for both, are included as they are (both.c still compiled)"
 else fail "C++ headers" "$out" "$(grep -n include mixed.cpp | head -5)"; fi
 
+# ---- C++: a header and its .cpp -----------------------------------------------------
+cat > shapes.hpp <<'EOF'
+#pragma once
+#include <string>
+namespace geo {
+class Rect {
+public:
+    Rect(int w, int h);
+    int area() const;
+    std::string describe() const;
+private:
+    int w_, h_;
+};
+Rect make_rect(int w, int h);
+int safe_div(int a, int b);
+}
+EOF
+cat > shapes.cpp <<'EOF'
+#include "shapes.hpp"
+#include <stdexcept>
+namespace geo {
+Rect::Rect(int w, int h) : w_(w), h_(h) {}
+int Rect::area() const { return w_ * h_; }
+std::string Rect::describe() const { return std::to_string(w_) + "x" + std::to_string(h_); }
+Rect make_rect(int w, int h) { return Rect(w, h); }
+static int div_or_throw(int a, int b) { if (b == 0) throw std::runtime_error("zero"); return a / b; }
+int safe_div(int a, int b) { try { return div_or_throw(a, b); } catch (const std::exception&) { return -1; } }
+}
+EOF
+printf '#include <std/io>\n#include "shapes.hpp"\nfn main() {\n    let r: geo::Rect = geo::make_rect(3, 4);\n    io.println(r.area());\n    io.println(r.describe());\n    io.println(geo::safe_div(9, 3), " ", geo::safe_div(1, 0));\n}\n' > shapes.nxa
+out=$(run shapes.nxa)
+if [ "$out" = "12 3x4 3 -1 " ]; then pass "C++: a header and its .cpp (a class, a namespace, an exception caught inside)"
+else fail "C++ pair" "$out"; fi
+sed 's/"shapes.hpp"/"shapes.cpp"/' shapes.nxa > shapes_cpp.nxa
+out=$(run shapes_cpp.nxa)
+if [ "$out" = "12 3x4 3 -1 " ]; then pass "C++: #include \"shapes.cpp\" with its header beside it"
+else fail "C++ include .cpp" "$out"; fi
+
+printf '#include <vector>\nint total(int n) { std::vector<int> v; for (int i = 1; i <= n; i++) v.push_back(i); int s = 0; for (int x : v) s += x; return s; }\n' > total.cpp
+printf '#include <std/io>\n#include "total.cpp"\nfn main() {\n    io.println(total(10));\n}\n' > total.nxa
+out=$(run total.nxa)
+if [ "$out" = "55 " ]; then pass "C++: a .cpp on its own"
+else fail "C++ .cpp alone" "$out"; fi
+
+# Declarations that read as C, made by a .cpp: C++'s, called by C++ names.
+printf 'int mul(int a, int b);\n' > mul.h
+printf '#include "mul.h"\nint mul(int a, int b) { return a * b; }\n' > mul.cpp
+printf '#include <std/io>\n#include "mul.h"\nfn main() {\n    io.println(mul(6, 7));\n}\n' > mul.nxa
+out=$(run mul.nxa)
+if [ "$out" = "42 " ]; then pass "C++: a plain .h whose functions are in a .cpp"
+else fail "C++ plain .h" "$out"; fi
+
+# A header that throws and casts: the program is built with exceptions and RTTI.
+cat > thr.hpp <<'EOF'
+#include <stdexcept>
+struct Base { virtual ~Base() {} };
+struct Kid : Base {};
+inline int checked(int x) { if (x < 0) throw std::runtime_error("negative"); return x; }
+inline int safe(int x) { try { return checked(x); } catch (const std::exception&) { return -1; } }
+inline int is_kid() { Kid k; Base* b = &k; return dynamic_cast<Kid*>(b) ? 1 : 0; }
+EOF
+printf '#include <std/io>\n#include "thr.hpp"\nfn main() {\n    io.println(safe(-5), " ", safe(4), " ", is_kid());\n}\n' > thr.nxa
+out=$(run thr.nxa)
+if [ "$out" = "-1 4 1 " ]; then pass "C++: a header with throw, try and dynamic_cast"
+else fail "C++ exceptions" "$out"; fi
+
 # ---- errors --------------------------------------------------------------------------
 printf 'int broken(void) { return }\n' > bad.c
 printf '#include <std/io>\n#include "bad.c"\nfn main() {\n    io.println(broken());\n}\n' > bad.nxa
@@ -120,8 +187,8 @@ else fail "rebuild" "$out"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then
-    echo "c_include_cases: all passed"
+    echo "native_include_cases: all passed"
     exit 0
 fi
-echo "c_include_cases: $fails failed"
+echo "native_include_cases: $fails failed"
 exit 1

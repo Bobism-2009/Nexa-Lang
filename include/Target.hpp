@@ -1042,8 +1042,13 @@ struct BuildOptions {
     std::vector<std::string> extraFlags;
     // Objects and archives built for this target (--link), linked in beside the program.
     std::vector<std::string> linkInputs;
-    // C files the program includes, compiled as C for the target: (file, folder of its own #includes).
-    std::vector<std::pair<std::string, std::string>> cFiles;
+    // C and C++ files the program includes, compiled on their own for the target.
+    struct SourceFile {
+        std::string path;
+        std::string dir;  // the folder its own #include "..." lines are read from
+        bool cpp = false;
+    };
+    std::vector<SourceFile> cFiles;
 };
 
 // This build's own scratch directory, removed when it goes: two NexaCs
@@ -1093,6 +1098,7 @@ inline void compileFor(const Spec& s, const Toolchain& tc, const std::string& cp
         cc.push_back("c");
         cc.push_back("-I" + cIncludeDir);
     } else {
+        if (!cIncludeDir.empty()) cc.push_back("-I" + cIncludeDir);  // a C++ file of the program's own
         cc.push_back("-fwrapv");  // a Nexa int wraps on overflow, as in a native build
         if (!o.exceptions) cc.push_back("-fno-exceptions");
         if (!o.rtti) cc.push_back("-fno-rtti");
@@ -1124,8 +1130,8 @@ inline std::vector<std::string> compileCFiles(const Spec& s, const Toolchain& tc
     std::vector<std::string> objs;
     for (size_t k = 0; k < o.cFiles.size(); k++) {
         const fs::path obj = scratch.dir / ("c" + std::to_string(k) + ".o");
-        compileFor(s, tc, o.cFiles[k].first, obj, o, scratch.dir / ("c" + std::to_string(k) + ".log"), {"-c"}, pic,
-                   o.cFiles[k].second, true);
+        compileFor(s, tc, o.cFiles[k].path, obj, o, scratch.dir / ("c" + std::to_string(k) + ".log"), {"-c"}, pic,
+                   o.cFiles[k].dir, !o.cFiles[k].cpp);
         objs.push_back(obj.generic_string());
     }
     return objs;

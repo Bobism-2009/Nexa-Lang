@@ -759,6 +759,44 @@ private:
         return ext == ".h" || ext == ".hpp" || ext == ".hxx" || ext == ".hh";
     }
 
+    static bool isCxxSourcePath(const std::string& path) {
+        const size_t dot = path.rfind('.');
+        if (dot == std::string::npos) return false;
+        std::string ext = path.substr(dot);
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++";
+    }
+
+    // The C++ source beside a header (lib.cpp for lib.hpp or lib.h); "" when none.
+    static std::string cxxSourceBeside(const std::string& header) {
+        std::error_code ec;
+        for (const char* e : {".cpp", ".cc", ".cxx"}) {
+            const std::filesystem::path p = std::filesystem::path(header).replace_extension(e);
+            if (std::filesystem::is_regular_file(p, ec)) return std::filesystem::absolute(p, ec).string();
+        }
+        return "";
+    }
+
+    // A C++ file the program includes that throws, catches or asks for a type at run
+    // time needs the program built with exceptions and RTTI (see noteCxxRuntime).
+    void noteCxxFile(const std::string& path) {
+        const std::string code = cinterop::blankComments(cinterop::readFile(path));
+        bool needs = false;
+        cinterop::forEachWord(code, [&](const std::string& w, size_t) {
+            if (w == "throw" || w == "try" || w == "catch" || w == "dynamic_cast" || w == "typeid") needs = true;
+        });
+        if (needs) modules_.noteCxxRuntime();
+    }
+
+    // A C++ header's .cpp beside it: compiled on its own and linked in.
+    void includeCxxSourceBeside(const std::string& header) {
+        const std::string src = cxxSourceBeside(header);
+        if (src.empty()) return;
+        if (includedFiles_) includedFiles_->insert(src);
+        noteCxxFile(src);
+        modules_.addCUnit(src, "", true);
+    }
+
     static bool isCSourcePath(const std::string& path) {
         return path.size() > 2 && (path.compare(path.size() - 2, 2, ".c") == 0 || path.compare(path.size() - 2, 2, ".C") == 0);
     }
@@ -783,7 +821,8 @@ private:
         bool cHeader = true, cppHeader = false;
         if (!header.empty()) {
             const std::string text = cinterop::readFile(viewOf);
-            cppHeader = cinterop::looksLikeCpp(text);
+            // Declarations that read as C, made by a lib.cpp: they are C++'s.
+            cppHeader = cinterop::looksLikeCpp(text) || (source.empty() && !cxxSourceBeside(viewOf).empty());
             cHeader = !cppHeader && text.find("__cplusplus") == std::string::npos;
         }
         // A .c beside a C++ header is not that header's: nothing to compile.
@@ -2324,7 +2363,7 @@ private:
         }
         if (quoteStart != std::string::npos && quoteEnd != std::string::npos && quoteEnd > quoteStart) {
             const std::string relPath = raw.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
-            if (isCppHeaderIncludePath(relPath) || isCSourcePath(relPath)) return "";
+            if (isCppHeaderIncludePath(relPath) || isCSourcePath(relPath) || isCxxSourcePath(relPath)) return "";
             std::filesystem::path resolved;
             if (!relPath.empty() && (relPath[0] == '/' || (relPath.size() > 1 && relPath[1] == ':'))) {
                 resolved = relPath;
@@ -2346,7 +2385,7 @@ private:
         const std::string path = raw.substr(1, raw.size() - 2);
         std::error_code ec;
         if (raw[0] == '"') {
-            if (isCppHeaderIncludePath(path)) {
+            if (isCppHeaderIncludePath(path) || isCSourcePath(path) || isCxxSourcePath(path)) {
                 const std::filesystem::path p = !path.empty() && (path[0] == '/' || (path.size() > 1 && path[1] == ':'))
                     ? std::filesystem::path(path)
                     : std::filesystem::path(fromFile).parent_path() / path;
@@ -2505,6 +2544,41 @@ private:
                 }
                 return out;
             }
+            if (isCxxSourcePath(relPath)) {
+                // #include "lib.cpp": with a header beside it, the header is what the
+                // program sees and lib.cpp is compiled on its own; without one, it is
+                // C++ already, and goes into the program as it is.
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(absPath, ec)) {
+                    throw std::runtime_error("Cannot open C++ file: " + absPath);
+                }
+                if (includedFiles_) {
+                    if (includedFiles_->count(absPath)) return {};
+                    includedFiles_->insert(absPath);
+                }
+                noteCxxFile(absPath);
+                modules_.noteCppHeader();
+                std::string header;
+                for (const char* e : {".hpp", ".h", ".hh", ".hxx"}) {
+                    const std::filesystem::path h = std::filesystem::path(absPath).replace_extension(e);
+                    if (std::filesystem::is_regular_file(h, ec)) {
+                        header = std::filesystem::absolute(h, ec).string();
+                        break;
+                    }
+                }
+                if (header.empty()) {
+                    return {{AstNode::Type::CppHeaderInclude,
+                             "#include \"" + std::filesystem::path(absPath).generic_string() + "\"", {}}};
+                }
+                modules_.addCUnit(absPath, "", true);
+                if (includedFiles_) {
+                    if (includedFiles_->count(header)) return {};
+                    includedFiles_->insert(header);
+                }
+                noteCxxFile(header);
+                return {{AstNode::Type::CppHeaderInclude,
+                         "#include \"" + std::filesystem::path(header).generic_string() + "\"", {}}};
+            }
             if (isCppHeaderIncludePath(relPath)) {
                 std::ifstream in(absPath);
                 if (!in) {
@@ -2520,6 +2594,8 @@ private:
                     std::vector<AstNode> out;
                     if ((ext == ".h" || ext == ".H") && includeCFile(absPath, false, out)) return out;
                 }
+                noteCxxFile(absPath);
+                includeCxxSourceBeside(absPath);
                 modules_.noteCppHeader();
                 std::string gen = std::string("#include \"") + std::filesystem::path(absPath).generic_string() + "\"";
                 return {{AstNode::Type::CppHeaderInclude, gen, {}}};
