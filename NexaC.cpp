@@ -1665,6 +1665,16 @@ static bool nexaWriteWasmHtml(const std::filesystem::path& htmlPath,
 // Linked with -nostartfiles -e __nexa_entry and --disable-runtime-pseudo-reloc, so a
 // program that would have needed the relocator fails to link instead of misbehaving, and
 // NexaC then builds it the ordinary way.
+//
+// Two more pieces of MinGW are replaced, each of which cost a 512-byte block of the file.
+// __main, which MinGW's main calls first to run the global constructors: libmingw32's
+// carries unwind data (.pdata), a word of .data and a pointer the loader must relocate.
+// This one walks the same linker-made lists, finds them PC-relative (hidden), and keeps its
+// flag in .bss. And _load_config_used: lld links libmingwex's 312-byte load configuration
+// into every program it can, for Control Flow Guard, which these programs are not built
+// with; its pointers were the only relocations left. Defining it here with a size of zero
+// makes lld write no load configuration at all, as MinGW programs had none before it.
+// Hello world: 4,096 -> 1,536 bytes, with .rdata merged into .text by the link flags.
 #ifdef _WIN32
 static std::string nexaWinEntryCpp(bool withArgs, bool guiApp) {
     std::string s = "\n#include <stdlib.h>\n#include <corecrt_startup.h>\n";
@@ -1683,6 +1693,23 @@ static std::string nexaWinEntryCpp(bool withArgs, bool guiApp) {
         s += "    exit(main());\n";
     }
     s += "}\n";
+    s += "typedef void (*__nexa_ctor_fn)(void);\n"
+         "extern \"C\" __attribute__((visibility(\"hidden\"))) __nexa_ctor_fn __CTOR_LIST__[];\n"
+         "extern \"C\" __attribute__((visibility(\"hidden\"))) __nexa_ctor_fn __DTOR_LIST__[];\n"
+         "static void __cdecl __nexa_do_dtors(void) {\n"
+         "    for (__nexa_ctor_fn* __p = __DTOR_LIST__ + 1; *__p; __p++) (*__p)();\n"
+         "}\n"
+         "extern \"C\" void __main(void) {\n"
+         "    static bool __done;\n"
+         "    if (__done) return;\n"
+         "    __done = true;\n"
+         "    unsigned long long __n = (unsigned long long)__CTOR_LIST__[0];\n"
+         "    if (__n == (unsigned long long)-1) for (__n = 0; __CTOR_LIST__[__n + 1]; __n++) {}\n"
+         "    for (; __n >= 1; __n--) __CTOR_LIST__[__n]();\n"
+         "    atexit(__nexa_do_dtors);\n"
+         "}\n"
+         "extern \"C\" { alignas(8) extern const unsigned long long _load_config_used[1];\n"
+         "               alignas(8) const unsigned long long _load_config_used[1] = {0}; }\n";
     return s;
 }
 #endif
@@ -4054,6 +4081,7 @@ int main(int argc, char* argv[]) {
             bo.opt = debugBuild ? "-O0" : (optimizeSize ? "-Os" : "-O2");
             bo.debug = debugBuild;
             bo.exceptions = !noExceptions;
+            bo.relro = nexaProjectRelro != "false";
             bo.rtti = !noRtti;
             if (usage.asmIntel && (targetSpec.triple.rfind("x86_64", 0) == 0 || targetSpec.triple.rfind("i386", 0) == 0 ||
                                    targetSpec.triple.rfind("i686", 0) == 0)) {
@@ -4616,6 +4644,10 @@ int main(int argc, char* argv[]) {
             { std::ofstream eo(cppPath, std::ios::app); eo << nexaWinEntryCpp(withArgs, noConsole); }
             const std::string log = cppPath + ".log";
             slimEntryFlags = " -nostartfiles -Wl,-e,__nexa_entry -Wl,--disable-runtime-pseudo-reloc";
+            // The constants go in with the code, read+execute, as the Linux build's
+            // noseparate-code puts them: one section header and one 512-byte block fewer.
+            // lld's (every clang MinGW toolchain's); GNU ld has no such flag.
+            if (cxx.find("clang") != std::string::npos) slimEntryFlags += " -Wl,-Xlink=-merge:.rdata=.text";
             const std::string scmd = cmd + slimEntryFlags;
             if (std::system((scmd + " > \"" + log + "\" 2>&1").c_str()) == 0) {
                 ret = 0;

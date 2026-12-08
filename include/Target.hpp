@@ -1035,6 +1035,8 @@ struct BuildOptions {
     // them, which is fine: code without exceptions links against code with.
     bool exceptions = false;
     bool rtti = false;
+    // nexapkg.json "relro": false -- the program linked -z norelro, as a glibc one is.
+    bool relro = true;
     // The std modules the program includes: a library with a "when" is built
     // and linked only if one of its modules is here.
     std::vector<std::string> modules;
@@ -1229,6 +1231,10 @@ inline void buildProgram(const Spec& s, const std::string& cppPath, const std::s
     ld.push_back("--end-group");
     for (const std::string& f : s.endFiles) ld.push_back((rt / objectName(f)).generic_string());
     for (const std::string& f : s.linkFlags) ld.push_back(expand(f, vars));
+    if (!o.relro) {
+        ld.push_back("-z");
+        ld.push_back("norelro");
+    }
     fs::path log = scratch.dir / "link.log";
     if (run(ld, log) != 0) throw std::runtime_error("linking for " + s.name + " failed:\n" + slurp(log));
     if (o.strip && !o.debug) dropSectionHeaders(outPath);

@@ -32,8 +32,8 @@
 #              happens to spell it alone.
 #
 #   hello      Windows: hello world starts on NexaC's own entry point, not MinGW's
-#              crt2.o, so it carries none of the C runtime's startup code: 4KB at
-#              most (it was 13.8KB), prints, and exits 0. Linux (glibc 2.34+): the
+#              crt2.o, so it carries none of the C runtime's startup code: 1.5KB at
+#              most (it was 13.8KB, then 4KB), prints, and exits 0. Linux (glibc 2.34+): the
 #              same below glibc's crt1.o, under 4.5KB on x86-64 (it was 14.4KB;
 #              4,104 bytes since the section headers went and libm stopped being
 #              linked for nothing) and 18KB on aarch64, whose 16KB pages set the
@@ -277,9 +277,11 @@ else
     echo "skip size, literal (Windows and Linux only)"
 fi
 
-# The most hello world may be. Windows: 4096, what it is -- a byte more is a regression.
+# The most hello world may be. Windows: 1536, what it is -- a byte more is a regression
+# (4096 until NexaC's entry took over __main and the load configuration, and the
+# constants went in with the code: three 512-byte blocks fewer).
 HELLO_MAX=
-[ "$WINDOWS" = 1 ] && HELLO_MAX=4096
+[ "$WINDOWS" = 1 ] && HELLO_MAX=1536
 if [ "$(uname -s 2>/dev/null)" = Linux ]; then
     glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc 2\.\([0-9]*\).*/\1/p')
     if [ -n "$glibc" ] && [ "$glibc" -ge 34 ]; then
@@ -551,8 +553,9 @@ elif [ "$(uname -s 2>/dev/null)" = Linux ]; then size_guard upnp 24576 "$WORK/up
 fi
 # musl: a static program on an installed x86_64-linux / arm64-linux target --
 # what nexapkg.json "libc": "musl" builds. Hello world is musl's startup, puts
-# and the exit flush and nothing else: 3,712 bytes on x86-64 (4,880 before the
-# section headers were dropped and musl built -Oz), 5,388 on arm64. The
+# and the exit flush and nothing else: 3,820 bytes on x86-64 (4,880 before the
+# section headers were dropped and musl built -Oz; 3,712 with "relro": false),
+# 5,388 on arm64. The
 # everyday program cannot throw, so it links libc++abi without exceptions and
 # no unwinder: 96.9KB on x86-64 (it was 132.7KB), 99.2KB on arm64. Skipped
 # where the target is not installed or no clang here can build it.

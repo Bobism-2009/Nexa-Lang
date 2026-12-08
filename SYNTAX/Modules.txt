@@ -2962,8 +2962,8 @@ PACKAGES (nexapkg)
                         "musl"  builds the program on the x86_64-linux target
                                 (arm64-linux on an ARM machine): static, with
                                 musl inside, so it runs on any Linux of that
-                                CPU with nothing installed. Hello world: 3,712
-                                bytes, against 5,336 plus the system glibc.
+                                CPU with nothing installed. Hello world: 3,820
+                                bytes, against 4,104 plus the system glibc.
                                 A program that uses printf, malloc and the
                                 like carries them inside: the everyday test
                                 program is 97KB, 59KB on glibc. Install the
@@ -2986,9 +2986,10 @@ PACKAGES (nexapkg)
                                large program gains little (GNU ld may pad the data
                                to a page anyway): the everyday test program is
                                about the same either way.
-                      For executables built on glibc; a --target or "libc": "musl"
-                      build is static, and does without it already. Anything but
-                      true or false is an error, on every platform.
+                      It applies to Linux executables: glibc ones, "libc": "musl"
+                      ones and --target builds alike (a static program keeps RELRO
+                      too, over its GOT and constructor tables). Anything but true
+                      or false is an error, on every platform.
     nexapkg.lock   - Resolved git commit per dependency (commit this for reproducible builds)
 
   Resolution order for #include <pkg/module>: .nexa/packages/ beside the source file,
