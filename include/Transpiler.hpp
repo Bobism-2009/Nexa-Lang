@@ -868,7 +868,6 @@ public:
             if (needsCstddef) break;
         }
         bool needsMap = false;
-        bool needsMapLit = false;
         bool needsFunctional = false;
         bool needsFmt = false;
         bool needsDefer = false;
@@ -921,7 +920,6 @@ public:
             if (n.type == AstNode::Type::ExprSlice) needsVector = true;
             if (n.type == AstNode::Type::ExprMapLiteral) {
                 needsMap = true;
-                if (!n.children.empty()) needsMapLit = true;
                 for (const AstNode& c : n.children) if (exprProducesString(c)) needsString = true;
             }
             // checkNeedsVector above only walks statement positions, so container uses
@@ -980,13 +978,6 @@ public:
         if (needsCstdlib && moduleCppIncludes.find("#include <cstdlib>\n") == std::string::npos) out << "#include <cstdlib>\n";
         if (needsCstddef && moduleCppIncludes.find("#include <cstddef>\n") == std::string::npos) out << "#include <cstddef>\n";
         if (!moduleCppIncludes.empty() || !inlineCppHoisted.empty() || needsString || needsVector || needsMap || needsFunctional || needsCstdlib || needsCstddef) out << "\n";
-        // {k: v, ...}: each pair goes in through operator[], the path m[k] = v already
-        // pulls in, so a literal adds no insert code of its own; a repeated key keeps
-        // its last value. Right after the includes: struct field defaults use it too.
-        if (needsMapLit) out << "template <class __K, class __V> struct __nexa_MapLit {\n"
-                                "    std::map<__K, __V> __m;\n"
-                                "    __nexa_MapLit&& operator()(__K __k, __V __v) && { __m[static_cast<__K&&>(__k)] = static_cast<__V&&>(__v); return static_cast<__nexa_MapLit&&>(*this); }\n"
-                                "};\n\n";
         if (needsString) out << "[[maybe_unused]] static std::string __nexa_f2s(double __v) { char __b[32]; std::snprintf(__b, sizeof(__b), \"%g\", __v); return std::string(__b); }\n\n";
         // xs.sort(): kSortRuntime, put in after the emit only if a call reached it.
         if (needsVector) out << kSortMarker;
@@ -15494,12 +15485,14 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     return x;
                 };
                 if (e.children.size() < 2) return nexaTypeToCpp(t) + "{}";
-                // Moved out into a map of its own: .__m of the chain is a member of a
-                // temporary that dies with the statement, too soon for a for loop over it.
-                std::string s = nexaTypeToCpp(t) + "(__nexa_MapLit<" + nexaTypeToCpp(k) + ", " + nexaTypeToCpp(v) + ">()";
+                // Filled where it stands, pair by pair through operator[]: the code
+                // m[k] = v makes, so a literal costs nothing more and a repeated key
+                // keeps its last value. The map is the lambda's return, made in place.
+                // At file scope there is nothing to capture, and C++ allows none.
+                std::string s = std::string(emitAtFileScope_ ? "[]" : "[&]") + " { " + nexaTypeToCpp(t) + " __nexa_ml; ";
                 for (size_t i = 0; i + 1 < e.children.size(); i += 2)
-                    s += "(" + part(e.children[i], k) + ", " + part(e.children[i + 1], v) + ")";
-                return s + ".__m)";
+                    s += "__nexa_ml[" + part(e.children[i], k) + "] = " + part(e.children[i + 1], v) + "; ";
+                return s + "return __nexa_ml; }()";
             }
             case AstNode::Type::ExprArrayLiteral: {
                 const std::string elemT = e.children.empty() ? emptySliceElemNexaType(e)
