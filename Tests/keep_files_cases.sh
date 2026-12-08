@@ -137,7 +137,15 @@ if [ "$rc" -eq 0 ] && [ -f "$WORK/empty/main.nxa" ] && [ -f "$WORK/empty/nexapkg
 out=$(cd "$WORK" && "$NEXAC" init fresh 2>&1); rc=$?
 if [ "$rc" -eq 0 ] && grep -q '"name": "fresh"' "$WORK/fresh/nexapkg.json" && [ -f "$WORK/fresh/main.nxa" ]; then pass init_named; else fail init_named "exit $rc" "$out"; fi
 out=$(cd "$WORK" && "$NEXAC" init proj 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "not empty"; then pass init_named_not_empty; else fail init_named_not_empty "exit $rc" "$out"; fi
+if [ "$rc" -ne 0 ] && echo "$out" | grep -q "already a Nexa project"; then pass init_named_project; else fail init_named_project "exit $rc" "$out"; fi
+# A folder of sources with no manifest yet is made a project around them: its
+# src/main.nxa is the entry, and no second main.nxa is written beside it.
+mkdir -p "$WORK/srcs/src"
+printf 'mine
+' > "$WORK/srcs/src/main.nxa"
+out=$(cd "$WORK/srcs" && "$NEXAC" init . 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$WORK/srcs/main.nxa" ] && grep -q '"entry": "src/main.nxa"' "$WORK/srcs/nexapkg.json" &&
+   grep -q '"name": "srcs"' "$WORK/srcs/nexapkg.json"; then pass init_adopts_src; else fail init_adopts_src "exit $rc" "$out"; fi
 
 echo
 if [ "$fails" -eq 0 ]; then

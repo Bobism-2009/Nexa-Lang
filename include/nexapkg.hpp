@@ -10,6 +10,11 @@
 #include <cstdlib>
 #include <cstdio>
 #include <algorithm>
+#include <map>
+#include <cctype>
+#include <cstdint>
+#include <cstring>
+#include <functional>
 
 namespace nexa {
 namespace pkg {
@@ -75,6 +80,41 @@ static void removeTree(const fs::path& p) {
 static bool gitAvailable() {
     return !runCapture("git --version").empty();
 }
+
+// Runs a command with its output and errors captured together; returns its
+// exit status (0 is success). For git, whose own words are the only account of
+// why a fetch failed: no such repository, no network, no such tag.
+static int runLogged(const std::string& cmd, std::string& out) {
+    out.clear();
+#ifdef _WIN32
+    FILE* p = _popen((cmd + " 2>&1").c_str(), "r");
+#else
+    FILE* p = popen((cmd + " 2>&1").c_str(), "r");
+#endif
+    if (!p) return -1;
+    char buf[512];
+    while (fgets(buf, sizeof(buf), p)) out += buf;
+#ifdef _WIN32
+    return _pclose(p);
+#else
+    return pclose(p);
+#endif
+}
+
+static void showToolError(const std::string& what, const std::string& out) {
+    std::cerr << "[nexapkg] " << what << "\n";
+    std::istringstream in(out);
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line) && n < 12) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        std::cerr << "  git: " << line << "\n";
+        n++;
+    }
+}
+
+static std::string shellQuote(const std::string& s) { return "\"" + s + "\""; }
 
 // ----------------------------------------------------------------------------
 // Minimal JSON helpers
@@ -484,6 +524,7 @@ static void writeManifest(const fs::path& path, const Manifest& m) {
 struct LockEntry {
     std::string source;  // resolved source (with @ref if any)
     std::string commit;  // resolved git commit SHA (empty for local deps)
+    std::string via;     // the package that asked for it; empty for the project's own
 };
 
 struct Lock {
@@ -528,6 +569,7 @@ static void readLock(const fs::path& path, Lock& lk) {
         LockEntry le;
         le.source = findStringField(obj, "source");
         le.commit = findStringField(obj, "commit");
+        le.via = findStringField(obj, "via");
         lk.set(key, le);
         i = objEnd + 1;
     }
@@ -547,6 +589,9 @@ static void writeLock(const fs::path& path, const Lock& lk) {
         if (!lk.entries[k].second.commit.empty()) {
             out << ", \"commit\": \"" << jsonEscape(lk.entries[k].second.commit) << "\"";
         }
+        if (!lk.entries[k].second.via.empty()) {
+            out << ", \"via\": \"" << jsonEscape(lk.entries[k].second.via) << "\"";
+        }
         out << " }" << (k + 1 < lk.entries.size() ? "," : "") << "\n";
     }
     out << "}\n";
@@ -562,13 +607,21 @@ struct ResolvedSpec {
     bool isLocal = false;
 };
 
+// A local package's source: file:<path>. A file:// URL is a git repository.
+static bool isLocalSource(const std::string& s) {
+    return s.rfind("file:", 0) == 0 && s.rfind("file://", 0) != 0;
+}
+
 // Split a stored source "url@ref" into (url, ref). Local/url sources have no '@'.
 static void splitSourceRef(const std::string& source, std::string& url, std::string& ref) {
     url = source;
     ref.clear();
-    if (source.rfind("file:", 0) == 0) return;  // local path, never split
+    if (isLocalSource(source)) return;  // local path, never split
     size_t at = source.rfind('@');
-    if (at != std::string::npos && at > 0) {
+    // An '@' before the last '/' or ':' is a user name (git@host:owner/repo), not a ref.
+    size_t lastSlash = source.find_last_of("/:");
+    const bool fullUrl = source.find("://") != std::string::npos || source.rfind("git@", 0) == 0;
+    if (at != std::string::npos && at > 0 && (!fullUrl || (lastSlash != std::string::npos && at > lastSlash))) {
         url = source.substr(0, at);
         ref = source.substr(at + 1);
     }
@@ -583,32 +636,37 @@ static std::string stripNxa(std::string s) {
 // Forms: owner/repo[@ref]  https://...[@ref]  ./local/path  <global-name>
 static ResolvedSpec resolveSpec(const std::string& spec, const fs::path& projBase) {
     ResolvedSpec r;
-    // Local path
-    if (spec.rfind("./", 0) == 0 || spec.rfind("../", 0) == 0 ||
-        (!spec.empty() && (spec[0] == '/' || (spec.size() > 1 && spec[1] == ':')))) {
-        fs::path localPath = fs::path(spec).is_absolute() ? fs::path(spec) : (projBase / spec).lexically_normal();
-        r.includePath = stripNxa(localPath.filename().string());
-        r.source = "file:" + fs::absolute(localPath).string();
+    // Local path. Kept relative to the project when it can be, so the manifest
+    // means the same thing on every machine the project is checked out on.
+    const std::string path = isLocalSource(spec) ? spec.substr(5) : spec;
+    if (isLocalSource(spec) || path.rfind("./", 0) == 0 || path.rfind("../", 0) == 0 ||
+        path.rfind(".\\", 0) == 0 || path.rfind("..\\", 0) == 0 ||
+        (!path.empty() && (path[0] == '/' || (path.size() > 1 && path[1] == ':')))) {
+        fs::path localPath = fs::path(path).is_absolute() ? fs::path(path) : (projBase / path);
+        std::error_code ec;
+        const fs::path abs = fs::absolute(localPath, ec).lexically_normal();
+        const fs::path rel = abs.lexically_relative(fs::absolute(projBase, ec).lexically_normal());
+        std::string name = abs.filename().string();
+        if (name.empty()) name = abs.parent_path().filename().string();
+        r.includePath = stripNxa(name);
+        r.source = "file:" + (rel.empty() ? abs.generic_string() : rel.generic_string());
         r.isLocal = true;
         return r;
     }
-    // Remote: split optional @ref
+    // Remote: split optional @ref. A full URL (https://, file://, ssh://,
+    // git@host:...) has a ref only after its last '/': an '@' before that is a user name.
     std::string base = spec, ref;
+    const bool fullUrl = spec.find("://") != std::string::npos || spec.rfind("git@", 0) == 0;
     size_t at = spec.rfind('@');
-    if (at != std::string::npos && at > 0 && spec.rfind("http", 0) != 0) {
-        // shorthand owner/repo@ref
-        base = spec.substr(0, at);
-        ref = spec.substr(at + 1);
-    } else if (at != std::string::npos && spec.rfind("http", 0) == 0) {
-        // a full URL: only treat @ as ref if it appears after the host path
-        size_t scheme = spec.find("://");
-        if (scheme != std::string::npos && at > scheme + 3) {
+    if (at != std::string::npos && at > 0) {
+        size_t lastSlash = spec.find_last_of("/:");
+        if (!fullUrl || (lastSlash != std::string::npos && at > lastSlash)) {
             base = spec.substr(0, at);
             ref = spec.substr(at + 1);
         }
     }
     std::string url;
-    if (base.rfind("http", 0) == 0) {
+    if (fullUrl) {
         url = base;
     } else if (base.find('/') != std::string::npos) {
         url = "https://github.com/" + base;
@@ -617,131 +675,282 @@ static ResolvedSpec resolveSpec(const std::string& spec, const fs::path& projBas
         url = base;
     }
     size_t slash = base.rfind('/');
-    r.includePath = stripNxa(slash != std::string::npos ? base.substr(slash + 1) : base);
+    std::string name = slash != std::string::npos ? base.substr(slash + 1) : base;
+    if (name.size() > 4 && name.substr(name.size() - 4) == ".git") name.resize(name.size() - 4);
+    r.includePath = stripNxa(name);
     r.source = ref.empty() ? url : (url + "@" + ref);
     return r;
 }
 
 // ----------------------------------------------------------------------------
+// Copying a package in: only what changed
+// ----------------------------------------------------------------------------
+// A file whose bytes are already there is left alone, so it keeps its time
+// stamp: "NexaC build" decides what to rebuild by what changed, and a package
+// copied again unchanged would otherwise rebuild everything that includes it.
+static bool sameFile(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (!fs::exists(b, ec) || fs::file_size(a, ec) != fs::file_size(b, ec)) return false;
+    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    if (!fa || !fb) return false;
+    char ba[8192], bb[8192];
+    while (fa && fb) {
+        fa.read(ba, sizeof(ba));
+        fb.read(bb, sizeof(bb));
+        if (fa.gcount() != fb.gcount() || std::memcmp(ba, bb, (size_t)fa.gcount()) != 0) return false;
+    }
+    return true;
+}
+
+// Returns how many files it wrote or removed.
+static int copyIfChanged(const fs::path& src, const fs::path& dst) {
+    if (sameFile(src, dst)) return 0;
+    std::error_code ec;
+    fs::permissions(dst, fs::perms::owner_write, fs::perm_options::add, ec);
+    fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+    return 1;
+}
+
+// dst made to hold what src holds (.git aside). prune: also take away what src
+// no longer has -- a file deleted from a package is gone from its install.
+static int syncTree(const fs::path& src, const fs::path& dst, bool prune) {
+    std::error_code ec;
+    fs::create_directories(dst, ec);
+    int changed = 0;
+    for (const auto& e : fs::directory_iterator(src, ec)) {
+        const std::string name = e.path().filename().string();
+        if (name == ".git") continue;
+        if (e.is_directory()) changed += syncTree(e.path(), dst / name, true);
+        else changed += copyIfChanged(e.path(), dst / name);
+    }
+    if (prune) {
+        std::vector<fs::path> gone;
+        for (const auto& e : fs::directory_iterator(dst, ec)) {
+            const std::string name = e.path().filename().string();
+            if (name == ".git" || !fs::exists(src / name)) gone.push_back(e.path());
+        }
+        for (const fs::path& g : gone) {
+            removeTree(g);
+            changed++;
+        }
+    }
+    return changed;
+}
+
+// ----------------------------------------------------------------------------
+// The git cache: one mirror per repository, in ~/.nexa/cache/git
+// ----------------------------------------------------------------------------
+// Every install is a local clone of the mirror, so installing a package a
+// second time -- in this project or any other -- fetches only what is new, and
+// a locked commit the mirror already has installs with no network at all.
+static fs::path gitCacheDir(const std::string& url) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : url) { h ^= c; h *= 16777619u; }
+    std::string name;
+    size_t from = url.find("://");
+    for (char c : url.substr(from == std::string::npos ? 0 : from + 3)) {
+        name += std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.' ? c : '_';
+    }
+    if (name.size() > 60) name = name.substr(name.size() - 60);
+    char hex[9];
+    std::snprintf(hex, sizeof(hex), "%08x", h);
+    return fs::path(getHome()) / ".nexa" / "cache" / "git" / (name + "-" + hex);
+}
+
+static bool gitHasCommit(const fs::path& repo, const std::string& commit) {
+    std::string out;
+    return !commit.empty() && runLogged("git -C " + shellQuote(repo.string()) + " cat-file -e " + shellQuote(commit + "^{commit}"), out) == 0;
+}
+
+// The mirror of url, made or brought up to date. With want (a locked commit)
+// the network is used only when the mirror does not have it yet.
+static bool gitCacheReady(const std::string& url, const std::string& want, const std::string& includePath) {
+    const fs::path c = gitCacheDir(url);
+    std::string out;
+    std::error_code ec;
+    if (!fs::exists(c / "HEAD", ec)) {
+        removeTree(c);
+        fs::create_directories(c.parent_path(), ec);
+        if (runLogged("git clone --mirror --quiet " + shellQuote(url) + " " + shellQuote(c.string()), out) != 0) {
+            removeTree(c);
+            showToolError("Failed to fetch " + includePath + " from " + url, out);
+            return false;
+        }
+        return true;
+    }
+    if (gitHasCommit(c, want)) return true;
+    if (runLogged("git -C " + shellQuote(c.string()) + " fetch --quiet --prune origin", out) != 0) {
+        if (want.empty()) {
+            std::cerr << "[nexapkg] Note: could not reach " << url << "; " << includePath
+                      << " is installed from the copy fetched before\n";
+            return true;
+        }
+        showToolError("Failed to fetch " + includePath + " from " + url, out);
+        return false;
+    }
+    return true;
+}
+
+// What an install left behind: the source and commit, so the next install --
+// "NexaC build" runs one every time -- knows whether there is anything to do.
+static fs::path stateFile(const fs::path& pkgDir, const std::string& includePath) {
+    std::string name;
+    for (char c : includePath) name += (c == '/' || c == '\\') ? '_' : c;
+    return pkgDir / ".nexapkg-state" / name;
+}
+
+static std::string readState(const fs::path& pkgDir, const std::string& includePath) {
+    std::ifstream f(stateFile(pkgDir, includePath));
+    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return s;
+}
+
+static void writeState(const fs::path& pkgDir, const std::string& includePath, const std::string& text) {
+    std::error_code ec;
+    fs::create_directories(stateFile(pkgDir, includePath).parent_path(), ec);
+    std::ofstream(stateFile(pkgDir, includePath)) << text;
+}
+
+// The dependencies a package's own nexapkg.json names, with a local one made
+// absolute against the folder that manifest is in (it means nothing anywhere else).
+static std::vector<std::pair<std::string, std::string>> packageDeps(const fs::path& manifestDir) {
+    std::vector<std::pair<std::string, std::string>> out;
+    Manifest m;
+    if (!readManifest(manifestDir / "nexapkg.json", m)) return out;
+    for (const auto& [inc, src] : m.deps) {
+        std::string s = src;
+        if (isLocalSource(s)) {
+            fs::path p(s.substr(5));
+            if (p.is_relative()) p = manifestDir / p;
+            std::error_code ec;
+            s = "file:" + fs::absolute(p, ec).lexically_normal().generic_string();
+        }
+        out.emplace_back(inc, s);
+    }
+    return out;
+}
+
+// ----------------------------------------------------------------------------
 // Install a single dependency into <pkgDir>/<includePath>
-// Returns true on success; sets outCommit for git deps.
+// Returns true on success; sets outCommit for git deps and outDeps to what the
+// package itself depends on.
 // ----------------------------------------------------------------------------
 static bool installDep(const std::string& includePath, const std::string& source,
                        const fs::path& pkgDir, const fs::path& projBase,
-                       const std::string& pinCommit, bool force, std::string& outCommit) {
+                       const std::string& pinCommit, bool force, std::string& outCommit,
+                       std::vector<std::pair<std::string, std::string>>* outDeps = nullptr,
+                       bool quiet = false) {
     fs::path targetBase = pkgDir / includePath;
-    fs::path targetParent = (includePath.find('/') != std::string::npos) ? targetBase.parent_path() : targetBase;
+    const bool nested = includePath.find('/') != std::string::npos;
+    fs::path targetParent = nested ? targetBase.parent_path() : targetBase;
     std::string moduleName = stripNxa(targetBase.filename().string());
     outCommit.clear();
+    std::error_code ec;
 
-    if (source.rfind("file:", 0) == 0) {
-        // Local dependency: always re-copy so local edits propagate.
+    if (isLocalSource(source)) {
+        // Local dependency: brought up to date every time, so local edits propagate.
         std::string pathStr = source.substr(5);
         fs::path path = fs::path(pathStr);
         if (path.is_relative()) path = (projBase / pathStr).lexically_normal();
-        path = fs::absolute(path);
+        path = fs::absolute(path, ec);
         if (!fs::exists(path)) {
-            std::cerr << "[nexapkg] Path not found: " << path.string() << "\n";
+            std::cerr << "[nexapkg] Path not found for " << includePath << ": " << path.string() << "\n";
             return false;
         }
-        std::error_code ec;
-        fs::create_directories(targetParent, ec);
+        int changed = 0;
         if (fs::is_directory(path)) {
-            for (const auto& e : fs::directory_iterator(path)) {
-                fs::path dest = targetParent / e.path().filename();
-                if (e.is_directory()) fs::copy(e.path(), dest, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-                else fs::copy_file(e.path(), dest, fs::copy_options::overwrite_existing, ec);
-            }
+            // A package under a name of its own is its folder, so what the source
+            // dropped goes too; one placed inside a shared folder (add as net/http)
+            // leaves that folder's other files alone.
+            changed = syncTree(path, targetParent, !nested);
+            if (outDeps) *outDeps = packageDeps(path);
         } else {
+            fs::create_directories(targetParent, ec);
             std::string destName = moduleName;
             if (destName.size() < 4 || destName.substr(destName.size() - 4) != ".nxa") destName += ".nxa";
-            fs::copy_file(path, targetParent / destName, fs::copy_options::overwrite_existing, ec);
+            changed = copyIfChanged(path, targetParent / destName);
         }
-        std::cout << "[nexapkg] Installed " << includePath << " (local)\n";
+        writeState(pkgDir, includePath, source + "\n");
+        if (!quiet || changed > 0) std::cout << "[nexapkg] Installed " << includePath << " (local)\n";
         return true;
     }
 
     // Git dependency
     std::string url, ref;
     splitSourceRef(source, url, ref);
-    if (url.find("http") != 0) url = "https://github.com/" + url;
+    // A bare name is a package installed with --global: NexaC finds it in
+    // ~/.nexa/packages, and there is nothing to fetch.
+    if (url.find_first_of("/:\\") == std::string::npos) {
+        if (fs::exists(fs::path(getPackagesDir()) / includePath, ec) ||
+            fs::exists(fs::path(getPackagesDir()) / (includePath + ".nxa"), ec)) {
+            return true;
+        }
+        std::cerr << "[nexapkg] " << includePath << " names the global package " << url
+                  << ", which is not installed (nexapkg install --global <source>)\n";
+        return false;
+    }
+    if (url.find("http") != 0 && url.find("git@") != 0 && url.find("ssh://") != 0 && url.find("file://") != 0) {
+        url = "https://github.com/" + url;
+    }
 
-    if (fs::exists(targetBase) && !fs::is_empty(targetBase) && !force) {
-        std::cout << "[nexapkg] " << includePath << " already installed (use 'update' or --force)\n";
+    // Already there, from this source (and at the locked commit when there is one).
+    const std::string state = readState(pkgDir, includePath);
+    std::string haveSource, haveCommit;
+    {
+        std::istringstream in(state);
+        std::getline(in, haveSource);
+        std::getline(in, haveCommit);
+    }
+    const bool present = fs::exists(targetBase, ec) && !fs::is_empty(targetBase, ec);
+    const bool current = present && (state.empty() || (haveSource == source &&
+                         (pinCommit.empty() || haveCommit.empty() || haveCommit.rfind(pinCommit, 0) == 0 ||
+                          pinCommit.rfind(haveCommit, 0) == 0)));
+    if (current && !force) {
+        if (!quiet) std::cout << "[nexapkg] " << includePath << " already installed (use 'update' or --force)\n";
+        outCommit = haveCommit.empty() ? pinCommit : haveCommit;
+        if (outDeps && !nested) *outDeps = packageDeps(targetBase);
         return true;
     }
     if (!gitAvailable()) {
         std::cerr << "[nexapkg] git not found; cannot fetch " << includePath << "\n";
         return false;
     }
+    if (!gitCacheReady(url, pinCommit, includePath)) return false;
 
     std::string tmpName = "nexapkg_";
     for (char c : includePath) tmpName += (c == '/') ? '_' : c;
     fs::path tmp = fs::temp_directory_path() / tmpName;
-    std::error_code ec;
     removeTree(tmp);
-    fs::create_directories(tmp, ec);
 
-    int ret = -1;
-    std::string commitToCheckout = pinCommit;
-    if (!ref.empty()) {
-        // Pin to a tag or branch.
-        std::string cmd = "git clone --depth 1 --branch \"" + ref + "\" \"" + url + "\" \"" + tmp.string() + "\"";
-        ret = std::system((cmd + (
-#ifdef _WIN32
-            " >NUL 2>NUL"
-#else
-            " >/dev/null 2>/dev/null"
-#endif
-        )).c_str());
-    } else if (!commitToCheckout.empty()) {
-        // Reproduce a locked commit (needs full history).
-        std::string cmd = "git clone \"" + url + "\" \"" + tmp.string() + "\"";
-        ret = std::system((cmd +
-#ifdef _WIN32
-            " >NUL 2>NUL"
-#else
-            " >/dev/null 2>/dev/null"
-#endif
-        ).c_str());
-        if (ret == 0) {
-            std::system(("git -C \"" + tmp.string() + "\" checkout " + commitToCheckout +
-#ifdef _WIN32
-                " >NUL 2>NUL"
-#else
-                " >/dev/null 2>/dev/null"
-#endif
-            ).c_str());
+    std::string out;
+    const std::string cache = gitCacheDir(url).string();
+    int ret;
+    if (!pinCommit.empty()) {
+        // The locked commit, whatever the branch or tag has moved on to since.
+        ret = runLogged("git clone --quiet --no-checkout " + shellQuote(cache) + " " + shellQuote(tmp.string()), out);
+        if (ret == 0) ret = runLogged("git -C " + shellQuote(tmp.string()) + " checkout --quiet --detach " + pinCommit, out);
+        if (ret != 0) {
+            removeTree(tmp);
+            std::cerr << "[nexapkg] " << includePath << " is locked to commit " << pinCommit.substr(0, 7)
+                      << ", which " << url << " no longer has (its history was rewritten?)\n";
+            std::cerr << "[nexapkg] Tip: nexapkg update " << includePath << " moves the lock to what is there now\n";
+            return false;
         }
     } else {
-        std::string cmd = "git clone --depth 1 \"" + url + "\" \"" + tmp.string() + "\"";
-        ret = std::system((cmd +
-#ifdef _WIN32
-            " >NUL 2>NUL"
-#else
-            " >/dev/null 2>/dev/null"
-#endif
-        ).c_str());
-    }
-    if (ret != 0) {
-        std::cerr << "[nexapkg] Failed to fetch " << includePath << " from " << url
-                  << (ref.empty() ? "" : ("@" + ref)) << "\n";
-        removeTree(tmp);
-        return false;
+        ret = runLogged("git clone --quiet " + (ref.empty() ? std::string() : "--branch " + shellQuote(ref) + " ") +
+                        shellQuote(cache) + " " + shellQuote(tmp.string()), out);
+        if (ret != 0) {
+            removeTree(tmp);
+            showToolError("Failed to fetch " + includePath + " from " + url + (ref.empty() ? "" : ("@" + ref)), out);
+            return false;
+        }
     }
 
-    outCommit = runCapture("git -C \"" + tmp.string() + "\" rev-parse HEAD");
-
-    removeTree(targetBase);
-    fs::create_directories(targetParent, ec);
-    for (const auto& e : fs::directory_iterator(tmp)) {
-        std::string fn = e.path().filename().string();
-        if (fn == ".git") continue;
-        fs::path dest = targetParent / fn;
-        if (e.is_directory()) fs::copy(e.path(), dest, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-        else fs::copy_file(e.path(), dest, fs::copy_options::overwrite_existing, ec);
-    }
+    outCommit = runCapture("git -C " + shellQuote(tmp.string()) + " rev-parse HEAD");
+    if (outDeps) *outDeps = packageDeps(tmp);
+    syncTree(tmp, targetParent, !nested);
     removeTree(tmp);
+    writeState(pkgDir, includePath, source + "\n" + outCommit + "\n");
     std::cout << "[nexapkg] Installed " << includePath
               << (ref.empty() ? "" : (" @" + ref))
               << (outCommit.empty() ? "" : (" (" + outCommit.substr(0, 7) + ")")) << "\n";
@@ -765,6 +974,11 @@ static int cmdInit(const std::string& dir) {
     return 0;
 }
 
+static int installAll(const std::string& dir, bool global, bool force, bool updateMode,
+                      const std::string& onlyName, bool quiet);
+
+// add: into the manifest and installed at once. A source that cannot be
+// fetched (a typo in the name, a tag that is not there) is not kept.
 static int cmdAdd(const std::string& spec, const std::string& dir, const std::string& asPath) {
     fs::path base = dir.empty() ? fs::current_path() : fs::path(dir);
     fs::path manifest = base / "nexapkg.json";
@@ -776,8 +990,14 @@ static int cmdAdd(const std::string& spec, const std::string& dir, const std::st
     readManifest(manifest, m);
     ResolvedSpec r = resolveSpec(spec, base);
     std::string key = asPath.empty() ? r.includePath : asPath;
+    const Manifest before = m;
     m.set(key, r.source);
     writeManifest(manifest, m);
+    if (installAll(base.string(), false, false, false, key, false) != 0) {
+        writeManifest(manifest, before);
+        std::cerr << "[nexapkg] " << key << " was not added\n";
+        return 1;
+    }
     std::cout << "[nexapkg] Added " << key << " <- " << r.source << "\n";
     return 0;
 }
@@ -810,8 +1030,12 @@ static int cmdRemove(const std::string& name, const std::string& dir) {
 }
 
 // Shared install/update worker. updateMode ignores the lock and re-fetches.
+// The project's dependencies, and then theirs: each package's own nexapkg.json
+// is read, and what it names is installed beside it. The project's own choice
+// of a source wins over a package's, and every git package is locked. quiet:
+// say only what changed (for "NexaC build", which runs this every time).
 static int installAll(const std::string& dir, bool global, bool force, bool updateMode,
-                      const std::string& onlyName) {
+                      const std::string& onlyName, bool quiet = false) {
     fs::path projBase = dir.empty() ? fs::current_path() : fs::path(dir);
     fs::path manifest = projBase / "nexapkg.json";
     if (!fs::exists(manifest)) {
@@ -829,40 +1053,57 @@ static int installAll(const std::string& dir, bool global, bool force, bool upda
     Lock lk;
     readLock(lockPath, lk);
 
-    int failures = 0, done = 0;
-    for (const auto& [includePath, source] : m.deps) {
-        if (!onlyName.empty() && includePath != onlyName) continue;
-        std::string pinCommit;
-        if (!updateMode) {
-            if (LockEntry* le = lk.find(includePath)) {
-                if (le->source == source) pinCommit = le->commit;  // reproduce locked commit
-            }
-        }
-        std::string commit;
-        if (installDep(includePath, source, pkgDir, projBase, pinCommit, force || updateMode, commit)) {
-            done++;
-            if (source.rfind("file:", 0) != 0) {
-                LockEntry le;
-                le.source = source;
-                // Keep prior commit if nothing new was resolved (e.g. skipped).
-                if (commit.empty()) {
-                    if (LockEntry* prev = lk.find(includePath)) le.commit = prev->commit;
-                    if (!pinCommit.empty() && le.commit.empty()) le.commit = pinCommit;
-                } else {
-                    le.commit = commit;
-                }
-                lk.set(includePath, le);
-            }
-        } else {
-            failures++;
-        }
+    struct Want { std::string inc, source, via; };
+    std::vector<Want> queue;
+    for (const auto& [inc, source] : m.deps) {
+        if (onlyName.empty() || inc == onlyName) queue.push_back({inc, source, ""});
     }
-    if (!global) writeLock(lockPath, lk);
-
-    if (!onlyName.empty() && done == 0 && failures == 0) {
+    if (!onlyName.empty() && queue.empty()) {
         std::cerr << "[nexapkg] Dependency not found in manifest: " << onlyName << "\n";
         return 1;
     }
+    std::map<std::string, std::string> chosen;  // include path -> source
+    int failures = 0;
+    for (size_t qi = 0; qi < queue.size(); qi++) {
+        const Want w = queue[qi];
+        auto have = chosen.find(w.inc);
+        if (have != chosen.end()) {
+            if (have->second != w.source) {
+                std::cerr << "[nexapkg] Note: " << w.via << " wants " << w.inc << " from " << w.source
+                          << ", but it comes from " << have->second << " (kept)\n";
+            }
+            continue;
+        }
+        chosen[w.inc] = w.source;
+        std::string pinCommit;
+        if (!updateMode) {
+            if (LockEntry* le = lk.find(w.inc)) {
+                if (le->source == w.source) pinCommit = le->commit;  // reproduce locked commit
+            }
+        }
+        std::string commit;
+        std::vector<std::pair<std::string, std::string>> sub;
+        if (!installDep(w.inc, w.source, pkgDir, projBase, pinCommit, force || updateMode, commit, &sub, quiet)) {
+            failures++;
+            continue;
+        }
+        // Every package is recorded, a local one without a commit: the lock is
+        // the whole tree, and who asked for each part of it.
+        LockEntry le;
+        le.source = w.source;
+        le.commit = isLocalSource(w.source) ? "" : (commit.empty() ? pinCommit : commit);
+        le.via = w.via;
+        lk.set(w.inc, le);
+        for (const auto& [inc, src] : sub) queue.push_back({inc, src, w.inc});
+    }
+    // A full install knows everything the project uses: what the lock holds
+    // beyond that is left over from a dependency since dropped.
+    if (onlyName.empty() && failures == 0) {
+        std::vector<std::string> stale;
+        for (const auto& e : lk.entries) if (!chosen.count(e.first)) stale.push_back(e.first);
+        for (const std::string& s : stale) lk.erase(s);
+    }
+    if (!global) writeLock(lockPath, lk);
     return failures == 0 ? 0 : 1;
 }
 
@@ -884,14 +1125,144 @@ static int cmdList(const std::string& dir) {
         std::cout << "  (no dependencies)\n";
         return 0;
     }
-    for (const auto& [k, v] : m.deps) {
-        bool installed = fs::exists(pkgDir / k) && !fs::is_empty(pkgDir / k);
-        std::cout << "  " << k << " <- " << v;
+    auto show = [&](const std::string& k, const std::string& v, const std::string& indent) {
+        std::error_code ec;
+        bool installed = fs::exists(pkgDir / k, ec) && !fs::is_empty(pkgDir / k, ec);
+        std::cout << indent << k << " <- " << v;
         if (LockEntry* le = lk.find(k)) {
             if (!le->commit.empty()) std::cout << " [" << le->commit.substr(0, 7) << "]";
         }
         std::cout << (installed ? "" : "  (not installed)") << "\n";
+    };
+    // Each package with what it brought in under it.
+    std::function<void(const std::string&, const std::string&, int)> below = [&](const std::string& parent,
+                                                                                   const std::string& indent, int depth) {
+        if (depth > 16) return;
+        for (const auto& e : lk.entries) {
+            if (e.second.via != parent) continue;
+            show(e.first, e.second.source, indent);
+            below(e.first, indent + "  ", depth + 1);
+        }
+    };
+    for (const auto& [k, v] : m.deps) {
+        show(k, v, "  ");
+        below(k, "    ", 0);
     }
+    return 0;
+}
+
+// ----------------------------------------------------------------------------
+// outdated: what upstream has that the lock does not
+// ----------------------------------------------------------------------------
+// A version tag: v1.2.3 or 1.2.3, read as numbers so 1.10 comes after 1.9.
+static bool parseVersion(const std::string& t, std::vector<int>& out) {
+    out.clear();
+    size_t i = (!t.empty() && (t[0] == 'v' || t[0] == 'V')) ? 1 : 0;
+    if (i >= t.size()) return false;
+    int n = 0;
+    bool digit = false;
+    for (; i <= t.size(); i++) {
+        if (i < t.size() && std::isdigit(static_cast<unsigned char>(t[i]))) { n = n * 10 + (t[i] - '0'); digit = true; }
+        else if ((i == t.size() || t[i] == '.') && digit) { out.push_back(n); n = 0; digit = false; }
+        else return false;
+    }
+    return !out.empty();
+}
+
+static int cmdOutdated(const std::string& dir) {
+    fs::path base = dir.empty() ? fs::current_path() : fs::path(dir);
+    if (!fs::exists(base / "nexapkg.json")) {
+        std::cerr << "[nexapkg] nexapkg.json not found.\n";
+        return 1;
+    }
+    Lock lk;
+    readLock(base / "nexapkg.lock", lk);
+    if (!gitAvailable()) {
+        std::cerr << "[nexapkg] git not found; cannot ask the repositories\n";
+        return 1;
+    }
+    int behind = 0, checked = 0;
+    for (const auto& e : lk.entries) {
+        const LockEntry& le = e.second;
+        if (isLocalSource(le.source)) continue;  // a local package is always its latest
+        std::string url, ref;
+        splitSourceRef(le.source, url, ref);
+        if (url.find("http") != 0 && url.find("git@") != 0 && url.find("ssh://") != 0 && url.find("file://") != 0) {
+            url = "https://github.com/" + url;
+        }
+        std::string out;
+        if (runLogged("git ls-remote " + shellQuote(url), out) != 0) {
+            showToolError("Could not reach " + url + " for " + e.first, out);
+            continue;
+        }
+        checked++;
+        // ls-remote: "<sha>\t<ref>" a line. A tag's peeled line (^{}) names its commit.
+        std::map<std::string, std::string> refs;
+        std::istringstream in(out);
+        std::string line;
+        while (std::getline(in, line)) {
+            size_t tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            std::string name = line.substr(tab + 1);
+            while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
+            refs[name] = line.substr(0, tab);
+        }
+        auto lookup = [&](const std::string& r) -> std::string {
+            for (const std::string& k : {"refs/tags/" + r + "^{}", "refs/tags/" + r, "refs/heads/" + r, r}) {
+                auto it = refs.find(k);
+                if (it != refs.end()) return it->second;
+            }
+            return "";
+        };
+        const std::string latest = lookup(ref.empty() ? "HEAD" : ref);
+        // A newer version tag than the one pinned.
+        std::string newer;
+        std::vector<int> mine, best;
+        if (!ref.empty() && parseVersion(ref, mine)) {
+            best = mine;
+            for (const auto& r : refs) {
+                if (r.first.rfind("refs/tags/", 0) != 0 || r.first.find("^{}") != std::string::npos) continue;
+                const std::string tag = r.first.substr(10);
+                std::vector<int> v;
+                if (parseVersion(tag, v) && v > best) { best = v; newer = tag; }
+            }
+        }
+        const std::string have = le.commit.empty() ? "-------" : le.commit.substr(0, 7);
+        std::cout << "  " << e.first << (ref.empty() ? "" : " @" + ref) << "  " << have;
+        if (latest.empty()) {
+            std::cout << "  (" << (ref.empty() ? "HEAD" : ref) << " not found upstream)";
+            behind++;
+        } else if (le.commit.empty() || latest.rfind(le.commit, 0) != 0) {
+            std::cout << " -> " << latest.substr(0, 7) << "  update with: nexapkg update " << e.first;
+            behind++;
+        } else {
+            std::cout << "  up to date";
+        }
+        if (!newer.empty()) {
+            std::cout << "  (newer version " << newer << ": nexapkg add " << le.source.substr(0, le.source.rfind('@'))
+                      << "@" << newer << ")";
+            behind++;
+        }
+        std::cout << "\n";
+    }
+    if (checked == 0) std::cout << "[nexapkg] No git dependencies are locked (run nexapkg install)\n";
+    return 0;
+}
+
+// clean: the installed packages and the build records; --cache the git cache too.
+static int cmdClean(const std::string& dir, bool cache) {
+    fs::path base = dir.empty() ? fs::current_path() : fs::path(dir);
+    int removed = 0;
+    for (const fs::path& p : {base / ".nexa" / "packages", base / ".nexa" / "build"}) {
+        std::error_code ec;
+        if (fs::exists(p, ec)) { removeTree(p); removed++; std::cout << "[nexapkg] Removed " << p.string() << "\n"; }
+    }
+    if (cache) {
+        const fs::path c = fs::path(getHome()) / ".nexa" / "cache" / "git";
+        std::error_code ec;
+        if (fs::exists(c, ec)) { removeTree(c); removed++; std::cout << "[nexapkg] Removed " << c.string() << "\n"; }
+    }
+    if (removed == 0) std::cout << "[nexapkg] Nothing to clean\n";
     return 0;
 }
 
@@ -1087,14 +1458,19 @@ static void printHelp() {
         "\n"
         "Usage:\n"
         "  nexapkg init [dir]                 Create nexapkg.json (name = folder)\n"
-        "  nexapkg add <spec> [dir]           Add a dependency to the manifest\n"
-        "  nexapkg add as <path> <spec> [dir] Add under a custom include path\n"
+        "  nexapkg add <spec> [dir]           Add a dependency and install it\n"
+        "  nexapkg add <spec> as <path> [dir] Add under a custom include path\n"
         "  nexapkg remove <name> [dir]        Remove a dependency (alias: rm, uninstall)\n"
         "  nexapkg install [--global] [--force] [dir]\n"
         "                                     Install all manifest dependencies\n"
         "  nexapkg install <spec> [dir]       Add then install a single dependency\n"
         "  nexapkg update [name] [dir]        Re-fetch git dependencies, refresh lock\n"
-        "  nexapkg list [dir]                 Show dependencies and lock state\n"
+        "  nexapkg list [dir]                 Dependencies, what they brought in, lock state\n"
+        "  nexapkg outdated [dir]             Locked packages with newer commits or versions\n"
+        "  nexapkg clean [--cache] [dir]      Remove packages and build records (--cache: git cache)\n"
+        "\n"
+        "A package's own nexapkg.json dependencies are installed with it. NexaC build\n"
+        "installs what is missing first, at the commits nexapkg.lock names.\n"
         "\n"
         "Targets (platforms for NexaC --target; Windows, Linux, macOS and --wasm are built in):\n"
         "  nexapkg target install <name>      Install one, e.g. arm64-linux\n"
@@ -1107,7 +1483,7 @@ static void printHelp() {
         "  owner/repo            GitHub repo (default branch)\n"
         "  owner/repo@v1.2.0     pin to a tag or branch\n"
         "  https://host/x.git    full git URL (optionally @ref)\n"
-        "  ./path or /abs/path   local file or directory\n"
+        "  ./path or /abs/path   local file or directory (kept relative to the project)\n"
         "\n"
         "Use an installed package:  #include <name/module>\n";
 }
@@ -1117,6 +1493,7 @@ struct Args {
     std::vector<std::string> pos;
     bool global = false;
     bool force = false;
+    bool cache = false;  // nexapkg clean --cache
     std::string from;  // nexapkg target install --from <repo | dir>
 };
 
@@ -1126,6 +1503,7 @@ static Args parseArgs(int argc, char* argv[], int start) {
         std::string s = argv[i];
         if (s == "--global") a.global = true;
         else if (s == "--force" || s == "-f") a.force = true;
+        else if (s == "--cache") a.cache = true;
         else if (s == "--from" && i + 1 < argc) a.from = argv[++i];
         else a.pos.push_back(s);
     }
@@ -1135,7 +1513,8 @@ static Args parseArgs(int argc, char* argv[], int start) {
 // A spec references a package (owner/repo, URL, ./local, name@ref); anything else is a dir.
 static bool looksLikeSpec(const std::string& s) {
     if (s == "." || s == "..") return false;
-    return s.find('/') != std::string::npos || s.rfind("http", 0) == 0 || s.find('@') != std::string::npos;
+    return s.find('/') != std::string::npos || s.find('\\') != std::string::npos || s.rfind("http", 0) == 0 ||
+           s.rfind("file:", 0) == 0 || s.find('@') != std::string::npos;
 }
 
 static int run(int argc, char* argv[]) {
@@ -1150,7 +1529,10 @@ static int run(int argc, char* argv[]) {
     }
     if (cmd == "add") {
         if (a.pos.empty()) { std::cerr << "[nexapkg] add: missing <spec>\n"; return 1; }
-        // forms: add <spec> [dir]   |   add as <path> <spec> [dir]
+        // forms: add <spec> [dir]   |   add as <path> <spec> [dir]   |   add <spec> as <path> [dir]
+        if (a.pos.size() >= 3 && a.pos[1] == "as") {
+            return cmdAdd(a.pos[0], a.pos.size() >= 4 ? a.pos[3] : "", a.pos[2]);
+        }
         if (a.pos[0] == "as") {
             if (a.pos.size() < 3) { std::cerr << "[nexapkg] add as <path> <spec>\n"; return 1; }
             std::string asPath = a.pos[1], spec = a.pos[2];
@@ -1204,6 +1586,12 @@ static int run(int argc, char* argv[]) {
     }
     if (cmd == "list" || cmd == "ls") {
         return cmdList(a.pos.empty() ? "" : a.pos[0]);
+    }
+    if (cmd == "outdated") {
+        return cmdOutdated(a.pos.empty() ? "" : a.pos[0]);
+    }
+    if (cmd == "clean") {
+        return cmdClean(a.pos.empty() ? "" : a.pos[0], a.cache);
     }
     std::cerr << "[nexapkg] Unknown command: " << cmd << "\n";
     printHelp();

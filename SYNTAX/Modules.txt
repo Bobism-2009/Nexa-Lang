@@ -2831,17 +2831,24 @@ ARGUMENT TYPES
 
 PACKAGES (nexapkg)
   nexapkg init               - Create nexapkg.json (project name = folder name)
-  nexapkg add user/repo      - Add GitHub package (default branch)
+  nexapkg add user/repo      - Add GitHub package (default branch) and install it
   nexapkg add user/repo@v1   - Pin to a tag or branch
-  nexapkg add ./path         - Add local file or directory
+  nexapkg add ./path         - Add local file or directory (stored relative to the project)
+  nexapkg add https://host/repo.git, git@host:owner/repo, file:///path/repo
+                             - Any git repository, @ref after it as well
   nexapkg add as net/http <spec>   - Add under a custom include path
+  nexapkg add <spec> as <name>     - The same, the other way round
   nexapkg install            - Install all dependencies to .nexa/packages/
   nexapkg install user/repo  - Add + install a single package (auto-creates manifest)
   nexapkg install --global   - Install into ~/.nexa/packages/ (shared)
   nexapkg install --force    - Re-fetch even if already present
   nexapkg update [name]      - Re-fetch git dependencies and refresh the lock
   nexapkg remove <name>      - Remove a dependency (alias: rm, uninstall)
-  nexapkg list               - Show dependencies and locked commits
+  nexapkg list               - Show dependencies, what each brought in, locked commits
+  nexapkg outdated           - Which locked packages have a newer commit, or a newer
+                               version tag than the one pinned (v1.2.0 after v1.0.0)
+  nexapkg clean [--cache]    - Remove .nexa/packages and .nexa/build (--cache: also
+                               the git cache in ~/.nexa/cache/git)
   #include <pkgname/module>  - Use an installed package
 
   Files:
@@ -2951,6 +2958,27 @@ PACKAGES (nexapkg)
                       "NexaC build" builds it.
     nexapkg.lock   - Resolved git commit per dependency (commit this for reproducible builds)
 
-  Resolution order for #include <pkg/module>:  ./.nexa/packages/  then  ~/.nexa/packages/
-  A version-pinned dep (user/repo@tag) is reproducible by tag; the lock additionally
-  records the exact commit so a fresh 'install' restores the same revision.
+  Resolution order for #include <pkg/module>: .nexa/packages/ beside the source file,
+  then the project's (beside the nearest nexapkg.json, for a program in src/), then
+  ~/.nexa/packages/.
+
+  "add" installs the package at once. A source that cannot be fetched (a typo, a
+  tag that is not there) is not added, and git's own message says why.
+
+  A package's own nexapkg.json dependencies are installed with it, beside it in
+  .nexa/packages. When two ask for the same include path from different sources,
+  the project's own choice wins, then the first one met, with a note.
+
+  "NexaC build" installs what is missing before it builds, at the commits
+  nexapkg.lock names, and brings local packages up to date with their sources. A
+  file deleted from a local package is gone from its install too. A clean checkout
+  needs no separate "nexapkg install".
+
+  Git packages are fetched through a cache, one mirror per repository in
+  ~/.nexa/cache/git: installing again, in any project, fetches only what is new,
+  and a locked commit the cache already has installs with no network.
+  The lock records the exact commit of every git package, and "install" and
+  "NexaC build" check out that commit even when the branch or tag has moved since.
+  "nexapkg update [name]" moves the lock to what is there now. A locked commit the
+  repository no longer has is an error that says so. The lock also lists the
+  local packages and, for each package another brought in, which one ("via").

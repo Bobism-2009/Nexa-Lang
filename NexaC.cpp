@@ -234,6 +234,14 @@ static int doBuild(const std::string& dir) {
     if (fs::exists(manifestPath)) {
         nexa::pkg::readManifest(manifestPath, manifest);
     }
+    // The packages first: what is missing is installed, at the commits
+    // nexapkg.lock names, and a local package picks up its latest edits.
+    if (!manifest.deps.empty()) {
+        if (nexa::pkg::installAll(base.string(), false, false, false, "", true) != 0) {
+            std::cerr << "[Nexa] Error: the project's packages could not be installed\n";
+            return 1;
+        }
+    }
 
     // One build of the program, a library or a target: skipped when its record
     // in .nexa/build says nothing it is made from has changed.
@@ -455,20 +463,20 @@ static int doInit(const std::string& dir) {
     namespace fs = std::filesystem;
     fs::path base = dir.empty() ? fs::current_path() : fs::path(dir);
     std::error_code ec;
+    if (fs::exists(base / "nexapkg.json", ec)) {
+        // The directory is somebody's work: never write over it.
+        std::cerr << "[Nexa] Error: " << (dir.empty() ? std::string("this directory") : "'" + dir + "'")
+                  << " is already a Nexa project (nexapkg.json exists).\n";
+        return 1;
+    }
     if (!dir.empty()) {
-        if (fs::exists(base, ec) && !fs::is_empty(base, ec)) {
-            std::cerr << "[Nexa] Error: Directory '" << dir << "' exists and is not empty.\n";
-            return 1;
-        }
+        // A folder that has files already (sources, a README) is made a project
+        // around them; what is there is kept.
         fs::create_directories(base, ec);
         if (ec) {
             std::cerr << "[Nexa] Error: cannot create '" << dir << "': " << ec.message() << "\n";
             return 1;
         }
-    } else if (fs::exists(base / "nexapkg.json", ec)) {
-        // The current directory is somebody's work: never write over it.
-        std::cerr << "[Nexa] Error: this directory is already a Nexa project (nexapkg.json exists).\n";
-        return 1;
     }
     std::string mainNxa = R"(#include <std/io>
 
@@ -489,14 +497,23 @@ fn main() {
 # Temp
 *.tmp
 )";
-    std::string projName = fs::absolute(base).filename().string();
+    fs::path absBase = fs::absolute(base, ec).lexically_normal();
+    if (absBase.filename().empty()) absBase = absBase.parent_path();  // "." and "dir/" name the folder itself
+    std::string projName = absBase.filename().string();
     if (projName.empty()) projName = "myapp";
     std::string jsonName;
     for (char c : projName) {
         if (c == '"' || c == '\\') jsonName += '\\';
         jsonName += c;
     }
-    std::string nexapkgJson = "{\n  \"name\": \"" + jsonName + "\",\n  \"dependencies\": {}\n}\n";
+    // A program already here is the project's entry: no second main.nxa beside it.
+    std::string entry;
+    for (const char* c : {"main.nxa", "src/main.nxa", "app.nxa", "src/app.nxa"}) {
+        if (fs::exists(base / c, ec)) { entry = c; break; }
+    }
+    std::string nexapkgJson = "{\n  \"name\": \"" + jsonName + "\",\n" +
+        (entry.empty() || entry == "main.nxa" ? std::string() : "  \"entry\": \"" + entry + "\",\n") +
+        "  \"dependencies\": {}\n}\n";
     // A file that is already there is the user's, and is kept as it is.
     struct Scaffold { const char* name; const std::string* text; const char* what; };
     const Scaffold files[] = {
@@ -507,7 +524,7 @@ fn main() {
     bool kept[3] = {false, false, false};
     for (int i = 0; i < 3; i++) {
         const fs::path p = base / files[i].name;
-        if (fs::exists(p, ec)) { kept[i] = true; continue; }
+        if (fs::exists(p, ec) || (i == 0 && !entry.empty())) { kept[i] = true; continue; }
         std::ofstream out(p);
         out << *files[i].text;
         out.close();
@@ -518,7 +535,7 @@ fn main() {
     }
     std::cout << "[Nexa] Initialized project in " << base.string() << "\n";
     for (int i = 0; i < 3; i++) {
-        std::string label = files[i].name;
+        std::string label = i == 0 && !entry.empty() ? entry : files[i].name;
         label.resize(12, ' ');
         std::cout << "  " << label << " - " << (kept[i] ? "kept (already here)" : files[i].what) << "\n";
     }
@@ -3611,6 +3628,10 @@ int main(int argc, char* argv[]) {
             namespace fs = std::filesystem;
             fs::path inputDir = fs::path(absInputPath).parent_path();
             packagePaths.push_back((inputDir / ".nexa" / "packages").string());
+            // The project's own packages, for a source file in a folder below it (src/main.nxa).
+            if (!nexaProjectDir.empty() && fs::path(nexaProjectDir) != inputDir) {
+                packagePaths.push_back((fs::path(nexaProjectDir) / ".nexa" / "packages").string());
+            }
         }
         const char* home = std::getenv("HOME");
         if (!home) home = std::getenv("USERPROFILE");

@@ -2,8 +2,10 @@ NexaC Command Line
 ==================
 
 USAGE
-  NexaC init [dir]           Scaffold new project (current dir or dir/)
-  NexaC build [dir]          Build .nxa with fn main() or fn __init__()
+  NexaC init [dir]           Scaffold new project (current dir or dir/); in a folder
+                             of sources, src/main.nxa or main.nxa becomes the entry
+  NexaC build [dir]          Build .nxa with fn main() or fn __init__(); installs
+                             missing packages first, at the locked commits
   NexaC upgrade              Check GitHub for a newer NexaC and offer to install it
   NexaC <file.nxa> [-o <executable>]
   NexaC <file.nxa> --run
