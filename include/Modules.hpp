@@ -371,6 +371,23 @@ public:
         return hasCppHeader_;
     }
 
+    // C code the program includes (#include "lib.c", or a C header's own functions),
+    // compiled by the C compiler and linked in. path is the file; text, when set, is
+    // what to compile in its place (a header with its static functions renamed).
+    struct CUnit {
+        std::string path;
+        std::string text;
+    };
+    void addCUnit(const std::string& path, const std::string& text) {
+        for (const CUnit& u : cUnits_) {
+            if (u.path == path) return;
+        }
+        cUnits_.push_back({path, text});
+    }
+    const std::vector<CUnit>& cUnits() const {
+        return cUnits_;
+    }
+
     bool hasIo() const {
         return enabled_.count("std/io") > 0;
     }
@@ -3092,6 +3109,7 @@ private:
     bool hasCppHeader_ = false;
     bool hasForeignHeader_ = false;
     bool hasThrowingHeader_ = false;
+    std::vector<CUnit> cUnits_;
 };
 
 }  // namespace nexa

@@ -1042,6 +1042,8 @@ struct BuildOptions {
     std::vector<std::string> extraFlags;
     // Objects and archives built for this target (--link), linked in beside the program.
     std::vector<std::string> linkInputs;
+    // C files the program includes, compiled as C for the target: (file, folder of its own #includes).
+    std::vector<std::pair<std::string, std::string>> cFiles;
 };
 
 // This build's own scratch directory, removed when it goes: two NexaCs
@@ -1070,15 +1072,32 @@ struct Scratch {
 // object, -S for assembly, -S -emit-llvm for LLVM IR; pic for code another
 // link may put in a position-independent program.
 inline void compileFor(const Spec& s, const Toolchain& tc, const std::string& cppPath, const fs::path& obj,
-                       const BuildOptions& o, const fs::path& log, const std::vector<std::string>& mode, bool pic) {
+                       const BuildOptions& o, const fs::path& log, const std::vector<std::string>& mode, bool pic,
+                       const std::string& cIncludeDir = std::string(), bool asC = false) {
     auto vars = varsFor(s, tc, nullptr);
-    std::vector<std::string> cc = {tc.cxx, "--target=" + s.triple};
-    for (const std::string& f : s.programFlags) cc.push_back(expand(f, vars));
+    std::vector<std::string> cc = {asC ? tc.cc : tc.cxx, "--target=" + s.triple};
+    for (size_t k = 0; k < s.programFlags.size(); k++) {
+        const std::string f = expand(s.programFlags[k], vars);
+        // C has no -std=c++17, and no business with libc++'s headers.
+        if (asC) {
+            if (f.rfind("-std=c++", 0) == 0 || f.rfind("-std=gnu++", 0) == 0 || f == "-nostdinc++" ||
+                f.rfind("-stdlib=", 0) == 0) continue;
+            if ((f == "-isystem" || f == "-I") && k + 1 < s.programFlags.size() &&
+                s.programFlags[k + 1].find("libcxx") != std::string::npos) { k++; continue; }
+        }
+        cc.push_back(f);
+    }
     cc.push_back(o.opt);
-    cc.push_back("-fwrapv");  // a Nexa int wraps on overflow, as in a native build
+    if (asC) {
+        cc.push_back("-x");
+        cc.push_back("c");
+        cc.push_back("-I" + cIncludeDir);
+    } else {
+        cc.push_back("-fwrapv");  // a Nexa int wraps on overflow, as in a native build
+        if (!o.exceptions) cc.push_back("-fno-exceptions");
+        if (!o.rtti) cc.push_back("-fno-rtti");
+    }
     if (o.debug) cc.push_back("-g");
-    if (!o.exceptions) cc.push_back("-fno-exceptions");
-    if (!o.rtti) cc.push_back("-fno-rtti");
     for (const std::string& f : o.extraFlags) cc.push_back(f);
     // A Linux window speaks to the X server through NexaC's own client
     // (X11WireRuntime.hpp), as it does on the host: a target that still
@@ -1096,7 +1115,20 @@ inline void compileFor(const Spec& s, const Toolchain& tc, const std::string& cp
     cc.push_back(cppPath);
     cc.push_back("-o");
     cc.push_back(obj.generic_string());
-    if (run(cc, log) != 0) throw std::runtime_error("compiling for " + s.name + " failed:\n" + slurp(log));
+    if (run(cc, log) != 0) throw std::runtime_error("compiling " + (asC ? cppPath + " " : std::string()) + "for " + s.name + " failed:\n" + slurp(log));
+}
+
+// The program's C files, an object each in the scratch directory.
+inline std::vector<std::string> compileCFiles(const Spec& s, const Toolchain& tc, const BuildOptions& o,
+                                              const Scratch& scratch, bool pic) {
+    std::vector<std::string> objs;
+    for (size_t k = 0; k < o.cFiles.size(); k++) {
+        const fs::path obj = scratch.dir / ("c" + std::to_string(k) + ".o");
+        compileFor(s, tc, o.cFiles[k].first, obj, o, scratch.dir / ("c" + std::to_string(k) + ".log"), {"-c"}, pic,
+                   o.cFiles[k].second, true);
+        objs.push_back(obj.generic_string());
+    }
+    return objs;
 }
 
 // The program: one compile against the target's headers, one static link
@@ -1116,11 +1148,13 @@ inline void buildProgram(const Spec& s, const std::string& cppPath, const std::s
     auto vars = varsFor(s, tc, nullptr);
     fs::path obj = scratch.dir / "program.o";
     compileFor(s, tc, cppPath, obj, o, scratch.dir / "compile.log", {"-c"}, false);
+    const std::vector<std::string> cObjs = compileCFiles(s, tc, o, scratch, false);
 
     std::vector<std::string> ld = {tc.lld, "-static", "--gc-sections", "-o", outPath};
     if (o.strip && !o.debug) ld.push_back("--strip-all");
     for (const std::string& f : s.startFiles) ld.push_back((rt / objectName(f)).generic_string());
     ld.push_back(obj.generic_string());
+    for (const std::string& f : cObjs) ld.push_back(f);
     for (const std::string& f : o.linkInputs) ld.push_back(f);
     ld.push_back("--start-group");
     for (const Library& l : s.libraries) {
@@ -1156,7 +1190,9 @@ inline void buildArchive(const Spec& s, const std::string& cppPath, const std::s
     std::error_code ec;
     fs::remove(outPath, ec);  // rcs adds to an archive that is there
     const fs::path log = scratch.dir / "ar.log";
-    if (run({tc.ar, "rcs", outPath, obj.generic_string()}, log) != 0) {
+    std::vector<std::string> ar = {tc.ar, "rcs", outPath, obj.generic_string()};
+    for (const std::string& f : compileCFiles(s, tc, o, scratch, true)) ar.push_back(f);
+    if (run(ar, log) != 0) {
         throw std::runtime_error("archiving for " + s.name + " failed:\n" + slurp(log));
     }
 }

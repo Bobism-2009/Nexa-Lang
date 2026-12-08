@@ -291,6 +291,28 @@ C / C++ HEADERS (call functions from a header — no extern fn, no inline_cpp)
     io.println(box.get());
     io.println(box.v);
 
+  C FILES
+    #include "lib.h"     a C header; lib.c beside it is compiled and linked in
+    #include "lib.c"     a C file on its own (its lib.h, if there is one, declares it)
+
+    C is compiled as C, by the same compiler with -x c, and linked into the program;
+    the program sees the declarations under extern "C", so the functions are called
+    by their C names. Code that is C but not C++ works: malloc's result without a
+    cast, restrict, designated initializers in any order, a parameter called "new".
+    - A header is taken as C when it has nothing C++ in it (class, namespace, ::,
+      template, <vector>, ...) and does not mention __cplusplus. One written for
+      C++, or for both (#ifdef __cplusplus extern "C"), is included as it is; its
+      .c beside it is still compiled.
+    - A header's own functions (static inline helpers) are compiled as C too, and
+      are callable from the program. A .c file's static functions stay private.
+    - The program can use the C file's functions, types, enums, macros and globals;
+      a static const in it is a constant the program can read.
+    - NexaC build rebuilds when a .c or .h changes. NEXA_CFLAGS adds C compile flags.
+    - Native builds, --win, --target and --wasm; --static-lib puts the C objects in
+      the archive. --object / --assembly / --llvm-ir cannot (more than one object).
+    - A call into a C file's function is not inlined into the program, as a call
+      into any separately compiled code: about a nanosecond a call.
+
   Namespaces use `::` (same as C++). Methods and fields on header types use `.` / `->`.
   Give header types an explicit type: let x: ns::Box = …  or  let p: Point = …
   Nexa strings passed into C/C++ become .c_str(). String literals are already C strings.

@@ -3083,6 +3083,57 @@ static std::string nexaBuildCompileCmd(
 
 // Build a static archive (.a / .lib) from the generated C++: compile to a relocatable object,
 // then archive it. Objects are compiled -fPIC so the archive links cleanly into PIE executables.
+// The program's C code (#include "lib.c", a C header's own functions): the files
+// to hand the C compiler, each with the folder its #include "..." lines are read
+// from. A unit whose text had to change is written beside the generated .cpp.
+struct NexaCFile {
+    std::string src, dir;
+    bool temp = false;
+};
+static std::vector<NexaCFile> nexaCFiles(const std::vector<nexa::Modules::CUnit>& units, const std::string& base) {
+    std::vector<NexaCFile> out;
+    for (size_t k = 0; k < units.size(); k++) {
+        NexaCFile f;
+        f.dir = std::filesystem::path(units[k].path).parent_path().string();
+        f.src = units[k].path;
+        if (!units[k].text.empty()) {
+            f.src = base + ".c" + std::to_string(k) + ".c";
+            f.temp = true;
+            std::ofstream(f.src, std::ios::binary) << units[k].text;
+        }
+        out.push_back(f);
+    }
+    return out;
+}
+
+// Each compiled as C by the program's own compiler (-x c: clang++, g++ and em++
+// all take it), with the program's target and optimization flags. The objects are
+// added to objs, for the link. False when one does not compile; its errors are
+// the compiler's, about the user's C file.
+static bool nexaCompileCFiles(const std::vector<NexaCFile>& files, const std::string& cxx,
+                              const std::string& flags, const std::string& base, std::vector<std::string>& objs) {
+    for (size_t k = 0; k < files.size(); k++) {
+        const std::string obj = base + ".c" + std::to_string(k) + ".o";
+#ifdef _WIN32
+        std::string cmd = cxx;
+#else
+        std::string cmd = "\"" + cxx + "\"";
+#endif
+        cmd += flags + " -x c -c \"" + files[k].src + "\" -I\"" + files[k].dir + "\" -o \"" + obj + "\"";
+        if (const char* cf = std::getenv("NEXA_CFLAGS")) {
+            cmd += " ";
+            cmd += cf;
+        }
+        if (std::system(cmd.c_str()) != 0) {
+            std::cerr << "[Nexa] Error: " << (files[k].temp ? "the functions of a C header" : files[k].src)
+                      << " did not compile as C\n";
+            return false;
+        }
+        objs.push_back(obj);
+    }
+    return true;
+}
+
 static std::string nexaStaticLibCmd(
     const std::string& cxx,
     const std::string& cppPath,
@@ -3933,6 +3984,19 @@ int main(int argc, char* argv[]) {
             }
             for (const std::string& m : modules.enabledModules()) bo.modules.push_back(m);
             for (const std::string& f : linkInputs) bo.linkInputs.push_back(std::filesystem::absolute(f).generic_string());
+            if (!modules.cUnits().empty() && !emitKind.empty()) {
+                std::remove(cppPath.c_str());
+                std::cerr << "[Nexa] Error: a program that includes C files is more than one object; "
+                             "build it as a static library (--static-lib) instead of --"
+                          << emitKind << "\n";
+                return 1;
+            }
+            const std::vector<NexaCFile> cFiles = nexaCFiles(modules.cUnits(), cppPath);
+            for (const NexaCFile& f : cFiles) bo.cFiles.emplace_back(f.src, f.dir);
+            struct NexaRemoveTemps {
+                const std::vector<NexaCFile>& files;
+                ~NexaRemoveTemps() { for (const NexaCFile& f : files) if (f.temp) std::remove(f.src.c_str()); }
+            } nexaRemoveCTemps{cFiles};
             try {
                 if (buildStaticLib) nexa::target::buildArchive(targetSpec, cppPath, exePath, bo);
                 else if (!emitKind.empty()) nexa::target::buildObject(targetSpec, cppPath, exePath, bo, emitKind);
@@ -4120,6 +4184,36 @@ int main(int argc, char* argv[]) {
                                             : "none (library builds are not instrumented)") << "\n";
             std::cout.flush();
         }
+        // C files the program includes: compiled as C, linked in like --link objects.
+        std::vector<NexaCFile> cFiles;
+        std::vector<std::string> cObjs;
+        if (!modules.cUnits().empty()) {
+            if (!emitKind.empty()) {
+                std::remove(cppPath.c_str());
+                std::cerr << "[Nexa] Error: a program that includes C files is more than one object; "
+                             "build it as a static library (--static-lib) instead of --"
+                          << emitKind << "\n";
+                return 1;
+            }
+            cFiles = nexaCFiles(modules.cUnits(), cppPath);
+            std::string cflags = targetFlags + " " + opt;
+#ifndef _WIN32
+            if (buildShared || buildStaticLib) cflags += " -fPIC";
+#endif
+            const bool ok = nexaCompileCFiles(cFiles, buildWasm ? wasmTool.cxx : cxx, cflags, cppPath, cObjs);
+            for (const NexaCFile& f : cFiles) if (f.temp) std::remove(f.src.c_str());
+            if (!ok) {
+                for (const std::string& o : cObjs) std::remove(o.c_str());
+                std::remove(cppPath.c_str());
+                return 1;
+            }
+            for (const std::string& o : cObjs) linkInputs.push_back(o);
+        }
+        // The C objects are this build's own, gone when it is.
+        struct NexaRemoveAll {
+            std::vector<std::string>& files;
+            ~NexaRemoveAll() { for (const std::string& f : files) std::remove(f.c_str()); }
+        } nexaRemoveCObjs{cObjs};
         const bool linkUser32 = modules.hasOs() || modules.hasInlineCpp();
         // std/network is one include for three protocols, so what a program
         // links has to follow what it calls rather than what it included: a
@@ -4281,6 +4375,16 @@ int main(int argc, char* argv[]) {
             std::string cmd = nexaStaticLibCmd(cxx, cppPath, objPath, exePath, opt, noExceptions, noRtti, debugBuild,
                                                "-c", targetFlags, crossAr);
             int ret = std::system(cmd.c_str());
+            if (ret == 0 && !cObjs.empty()) {
+#ifdef _WIN32
+                std::string arc = crossAr.empty() ? std::string("llvm-ar") : crossAr;
+#else
+                std::string arc = crossAr.empty() ? std::string("ar") : crossAr;
+#endif
+                arc += " rcs \"" + exePath + "\"";
+                for (const std::string& o : cObjs) arc += " \"" + o + "\"";
+                ret = std::system(arc.c_str());
+            }
             if (!debugBuild) std::remove(cppPath.c_str());  // debug: the archive's DWARF points at it
             std::remove(objPath.c_str());
             if (ret != 0) {

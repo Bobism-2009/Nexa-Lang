@@ -4,6 +4,7 @@
 #include "Macros.hpp"
 #include "Modules.hpp"
 #include "Suggest.hpp"
+#include "CInterop.hpp"
 #include <string>
 #include <vector>
 #include <set>
@@ -756,6 +757,56 @@ private:
         std::string ext = path.substr(dot);
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return ext == ".h" || ext == ".hpp" || ext == ".hxx" || ext == ".hh";
+    }
+
+    static bool isCSourcePath(const std::string& path) {
+        return path.size() > 2 && (path.compare(path.size() - 2, 2, ".c") == 0 || path.compare(path.size() - 2, 2, ".C") == 0);
+    }
+
+    // A quoted C file, header or source: compiled as C, seen by the program as
+    // declarations under extern "C" (see CInterop.hpp). Returns false for a header
+    // that is C++, or written for C++ too (it mentions __cplusplus): that one is
+    // included as it is, and only its .c beside it, if it has one, is compiled.
+    bool includeCFile(const std::string& absPath, bool isSource, std::vector<AstNode>& out) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path header = absPath, source;
+        if (isSource) {
+            source = absPath;
+            header = fs::path(absPath).replace_extension(".h");
+            if (!fs::is_regular_file(header, ec)) header.clear();
+        } else {
+            const fs::path c = fs::path(absPath).replace_extension(".c");
+            if (fs::is_regular_file(c, ec)) source = c;
+        }
+        const std::string viewOf = header.empty() ? absPath : fs::absolute(header, ec).string();
+        bool cHeader = true, cppHeader = false;
+        if (!header.empty()) {
+            const std::string text = cinterop::readFile(viewOf);
+            cppHeader = cinterop::looksLikeCpp(text);
+            cHeader = !cppHeader && text.find("__cplusplus") == std::string::npos;
+        }
+        // A .c beside a C++ header is not that header's: nothing to compile.
+        if (!source.empty() && !cppHeader) {
+            const std::string s = fs::absolute(source, ec).string();
+            if (includedFiles_) includedFiles_->insert(s);
+            modules_.addCUnit(s, "");
+        }
+        if (!cHeader) return false;
+        if (viewOf != absPath && includedFiles_) {
+            if (includedFiles_->count(viewOf)) return true;  // its header was included already
+            includedFiles_->insert(viewOf);
+        }
+        cinterop::View v;
+        std::set<std::string> seen;
+        cinterop::buildView(fs::path(viewOf).generic_string(), !header.empty() || !isSource, seen, v);
+        for (const cinterop::Unit& u : v.units) modules_.addCUnit(fs::path(u.path).string(), u.text);
+        for (const std::string& f : seen) {
+            if (includedFiles_) includedFiles_->insert(fs::path(f).string());
+        }
+        modules_.noteCppHeader();
+        out.push_back({AstNode::Type::CppHeaderInclude, cinterop::wrap(v), {}});
+        return true;
     }
 
     // C/C++ std headers with no extension: #include <cstring>
@@ -2273,7 +2324,7 @@ private:
         }
         if (quoteStart != std::string::npos && quoteEnd != std::string::npos && quoteEnd > quoteStart) {
             const std::string relPath = raw.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
-            if (isCppHeaderIncludePath(relPath)) return "";
+            if (isCppHeaderIncludePath(relPath) || isCSourcePath(relPath)) return "";
             std::filesystem::path resolved;
             if (!relPath.empty() && (relPath[0] == '/' || (relPath.size() > 1 && relPath[1] == ':'))) {
                 resolved = relPath;
@@ -2436,6 +2487,24 @@ private:
                 resolved = (base / relPath).lexically_normal();
             }
             std::string absPath = std::filesystem::absolute(resolved).string();
+            if (isCSourcePath(relPath)) {
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(absPath, ec)) {
+                    throw std::runtime_error("Cannot open C file: " + absPath);
+                }
+                if (includedFiles_) {
+                    if (includedFiles_->count(absPath)) return {};
+                    includedFiles_->insert(absPath);
+                }
+                std::vector<AstNode> out;
+                if (!includeCFile(absPath, true, out)) {
+                    // Its header is written for C++ as well: included as it is.
+                    const std::string h = std::filesystem::path(absPath).replace_extension(".h").generic_string();
+                    modules_.noteCppHeader();
+                    out.push_back({AstNode::Type::CppHeaderInclude, "#include \"" + h + "\"", {}});
+                }
+                return out;
+            }
             if (isCppHeaderIncludePath(relPath)) {
                 std::ifstream in(absPath);
                 if (!in) {
@@ -2445,6 +2514,11 @@ private:
                 if (includedFiles_) {
                     if (includedFiles_->count(absPath)) return {};
                     includedFiles_->insert(absPath);
+                }
+                {
+                    const std::string ext = std::filesystem::path(absPath).extension().string();
+                    std::vector<AstNode> out;
+                    if ((ext == ".h" || ext == ".H") && includeCFile(absPath, false, out)) return out;
                 }
                 modules_.noteCppHeader();
                 std::string gen = std::string("#include \"") + std::filesystem::path(absPath).generic_string() + "\"";
