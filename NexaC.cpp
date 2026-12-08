@@ -229,6 +229,11 @@ static int runNexaCChild(const std::string& extraArgs) {
 static int doBuild(const std::string& dir) {
     namespace fs = std::filesystem;
     fs::path base = dir.empty() ? fs::current_path() : fs::path(dir);
+    std::error_code dirEc;
+    if (!fs::is_directory(base, dirEc)) {
+        std::cerr << "[Nexa] Error: " << dir << " is not a directory (NexaC build [dir])\n";
+        return 1;
+    }
     nexa::pkg::Manifest manifest;
     fs::path manifestPath = base / "nexapkg.json";
     if (fs::exists(manifestPath)) {
@@ -246,7 +251,7 @@ static int doBuild(const std::string& dir) {
     // One build of the program, a library or a target: skipped when its record
     // in .nexa/build says nothing it is made from has changed.
     const fs::path records = base / ".nexa" / "build";
-    std::string settings = "x11=" + manifest.x11;
+    std::string settings = "x11=" + manifest.x11 + "\nlibc=" + manifest.libc;
     // Asset folders: a file added or taken away has no stamp to change, so the
     // list of them is part of the key. Only the browser builds embed them, but
     // a key that is a little too careful costs one extra build, not a stale one.
@@ -1023,6 +1028,7 @@ static bool nexaEnsureHostTool(const std::string& cmd, const char* wingetId, con
 // Empty is unset. Read on every platform, so a typo is an error on the machine
 // the author is sitting at rather than only on Linux.
 static std::string nexaProjectX11;
+static std::string nexaProjectLibc;  // nexapkg.json "libc": "glibc" (default) or "musl"
 // "assets": files and folders a browser build carries inside it, as written in
 // the manifest (relative to it), and the directory the manifest is in.
 static std::vector<std::string> nexaProjectAssets;
@@ -1041,6 +1047,7 @@ static void nexaLoadProjectSettings(const std::string& sourceFile) {
             nexa::pkg::Manifest m;
             if (nexa::pkg::readManifest(candidate, m)) {
                 nexaProjectX11 = m.x11;
+                nexaProjectLibc = m.libc;
                 nexaProjectAssets = m.assets;
                 nexaProjectDir = dir.string();
             }
@@ -1074,6 +1081,11 @@ static bool nexaCheckProjectSettings() {
                       << "\", which is not there (looked in " << nexaProjectDir << ")\n";
             return false;
         }
+    }
+    if (!nexaProjectLibc.empty() && nexaProjectLibc != "glibc" && nexaProjectLibc != "musl") {
+        std::cerr << "[Nexa] Error: nexapkg.json \"libc\" is \"" << nexaProjectLibc
+                  << "\"; it takes \"glibc\" (the system's, the default) or \"musl\" (built into the program)\n";
+        return false;
     }
     if (nexaProjectX11.empty() || nexaProjectX11 == "embed" || nexaProjectX11 == "system") return true;
     std::cerr << "[Nexa] Error: nexapkg.json \"x11\" is \"" << nexaProjectX11
@@ -3466,6 +3478,38 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    // nexapkg.json "libc": "musl": the program for this machine, built on musl instead
+    // of the system's glibc -- static, so it runs on any Linux of its CPU. musl and
+    // the C++ library over it are a target's (x86_64-linux, arm64-linux), so this is
+    // that target's build, run here when --run asks.
+    bool libcMusl = false;
+    if (nexaProjectLibc == "musl" && targetName.empty() && !buildWin && !buildWasm) {
+#if defined(__linux__)
+        if (buildDll || buildShared) {
+            std::cout << "[Nexa] Note: \"libc\": \"musl\" is for programs; this shared library is built on glibc, "
+                         "like the programs that load it\n";
+        } else {
+#if defined(__x86_64__)
+            targetName = "x86_64-linux";
+#elif defined(__aarch64__)
+            targetName = "arm64-linux";
+#else
+            std::cerr << "[Nexa] Error: nexapkg.json \"libc\": \"musl\" has no target for this CPU yet "
+                         "(x86-64 and arm64 have one)\n";
+            return 1;
+#endif
+            libcMusl = true;
+        }
+#else
+        std::cout << "[Nexa] Note: \"libc\": \"musl\" is for Linux programs; this one is built on "
+#if defined(_WIN32)
+                     "Windows' own C library (a Linux one: add \"x86_64-linux\" to \"targets\")\n";
+#else
+                     "this system's C library\n";
+#endif
+#endif
+    }
+
     // --target is for platforms installed as packages. Everything about it that
     // can be wrong is found here, before a line of the program is read.
     const bool buildTarget = !targetName.empty();
@@ -3476,6 +3520,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "[Nexa] Error: " << targetName << " is built into NexaC, so it needs no --target\n";
             std::cerr << "[Nexa] Tip: --target is only for platforms installed with nexapkg (nexapkg target list)."
                       << (web ? " For the browser, use --wasm." : "") << "\n";
+            return 1;
+        }
+        if (!nexa::target::isInstalled(targetName) && libcMusl) {
+            std::cerr << "[Nexa] Error: nexapkg.json says \"libc\": \"musl\", which comes with the " << targetName
+                      << " target, and it is not installed\n";
+            std::cerr << "[Nexa] Tip: nexapkg target install " << targetName << "\n";
             return 1;
         }
         if (!nexa::target::isInstalled(targetName)) {
@@ -3508,7 +3558,7 @@ int main(int argc, char* argv[]) {
                       << " and cannot be combined with --wasm, --win or --no-console\n";
             return 1;
         }
-        if (runAfterBuild) {
+        if (runAfterBuild && !libcMusl) {
             std::cerr << "[Nexa] Error: --run cannot run a program built for " << targetName << " on this machine\n";
             std::cerr << "[Nexa] Tip: build it (NexaC file.nxa --target " << targetName
                       << "), then copy the result to the machine it is for\n";
@@ -4022,7 +4072,21 @@ int main(int argc, char* argv[]) {
             nexaWriteBuildDeps(exePath, includedFiles, buildInputs);
             const char* what = buildStaticLib ? "Static library: " : emitKind == "object" ? "Object file: "
                              : emitKind == "assembly" ? "Assembly: " : emitKind == "llvm-ir" ? "LLVM IR: " : "";
-            std::cout << "[Nexa] Build successful! " << what << exePath << " (for " << targetSpec.name << ")\n";
+            if (libcMusl) {
+                if (!runAfterBuild || debugBuild) std::cout << "[Nexa] Build successful! " << what << exePath << " (musl)\n";
+            } else {
+                std::cout << "[Nexa] Build successful! " << what << exePath << " (for " << targetSpec.name << ")\n";
+            }
+#ifndef _WIN32
+            if (runAfterBuild && libcMusl) {
+                std::cout.flush();
+                std::string runTarget = exePath;
+                if (runTarget.find('/') == std::string::npos) runTarget = "./" + runTarget;
+                const int runRet = std::system(("\"" + runTarget + "\"").c_str());
+                if (!debugBuild) std::remove(exePath.c_str());
+                return WIFEXITED(runRet) ? WEXITSTATUS(runRet) : 127;
+            }
+#endif
             return 0;
         }
 

@@ -330,6 +330,7 @@ struct Manifest {
     // The small build is the one a project opts into, knowing where it ships.
     // Settled 2026-11-06; size alone is not a reason to turn this around.
     std::string x11;
+    std::string libc;  // "glibc" (the default) or "musl": the C library a Linux program is built on
     // targets -- extra platforms "NexaC build" should produce as well as the
     // host's. Names are the ones --target already knows, from
     // "nexapkg target list", plus "windows" and "wasm" which are built in.
@@ -452,6 +453,7 @@ static bool readManifest(const fs::path& path, Manifest& m) {
     m.entry = topStringField(content, "entry");
     m.output = topStringField(content, "output");
     m.x11 = topStringField(content, "x11");
+    m.libc = topStringField(content, "libc");
     m.targets = topStringArray(content, "targets");
     m.assets = topStringArray(content, "assets");
     if (m.assets.empty()) {
@@ -494,6 +496,7 @@ static void writeManifest(const fs::path& path, const Manifest& m) {
     if (!m.staticLibRaw.empty()) out << "  \"staticLib\": " << m.staticLibRaw << ",\n";
     if (!m.objectRaw.empty()) out << "  \"object\": " << m.objectRaw << ",\n";
     if (!m.x11.empty()) out << "  \"x11\": \"" << jsonEscape(m.x11) << "\",\n";
+    if (!m.libc.empty()) out << "  \"libc\": \"" << jsonEscape(m.libc) << "\",\n";
     if (!m.targets.empty()) {
         out << "  \"targets\": [";
         for (size_t k = 0; k < m.targets.size(); k++) {

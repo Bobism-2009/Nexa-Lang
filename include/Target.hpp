@@ -1103,7 +1103,19 @@ inline void compileFor(const Spec& s, const Toolchain& tc, const std::string& cp
         if (!o.exceptions) cc.push_back("-fno-exceptions");
         if (!o.rtti) cc.push_back("-fno-rtti");
     }
-    if (o.debug) cc.push_back("-g");
+    if (o.debug) {
+        cc.push_back("-g");
+    } else {
+        // As a native build: a program that cannot throw needs no unwind
+        // tables (--debug keeps them for backtraces), and the compiler's
+        // ident string and duplicate constants are dead weight.
+        if (!o.exceptions) {
+            cc.push_back("-fno-unwind-tables");
+            cc.push_back("-fno-asynchronous-unwind-tables");
+        }
+        cc.push_back("-fno-ident");
+        cc.push_back("-fmerge-all-constants");
+    }
     for (const std::string& f : o.extraFlags) cc.push_back(f);
     // A Linux window speaks to the X server through NexaC's own client
     // (X11WireRuntime.hpp), as it does on the host: a target that still

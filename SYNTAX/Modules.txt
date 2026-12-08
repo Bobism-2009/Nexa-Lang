@@ -2853,7 +2853,7 @@ PACKAGES (nexapkg)
 
   Files:
     nexapkg.json   - Manifest: { "name", "entry", "output", "dll", "dllOutput",
-                     "staticLib", "object", "x11", "targets", "assets",
+                     "staticLib", "object", "x11", "libc", "targets", "assets",
                      "dependencies": { "include/path": "source" } }
     dll / dllOutput - Optional. NexaC build also compiles that .nxa as a .dll (Windows),
                       .dylib (macOS), or .so (Linux), with names preserved for dll.call.
@@ -2956,6 +2956,23 @@ PACKAGES (nexapkg)
                       folder and then its parents, so a plain
                       "NexaC src/main.nxa" inside a project is built the same way
                       "NexaC build" builds it.
+    libc            - Optional, Linux only: the C library a program is built on.
+                        "glibc" (the default) links the system's, dynamically.
+                        "musl"  builds the program on the x86_64-linux target
+                                (arm64-linux on an ARM machine): static, with
+                                musl inside, so it runs on any Linux of that
+                                CPU with nothing installed. Hello world: 4,880
+                                bytes, against 5,336 plus the system glibc.
+                                Allocation-heavy loops run slower on musl's
+                                malloc. Install the target first:
+                                  nexapkg target install x86_64-linux
+                                It needs clang 21 or newer, as the target does.
+                      NexaC build, NexaC file.nxa and --run all follow it. A
+                      --dll / --shared build stays on glibc, like the programs
+                      that load it. On Windows and macOS it is a note, and the
+                      program is built for that system; a Linux build from
+                      there is "x86_64-linux" in "targets". Anything else is an
+                      error, on every platform.
     nexapkg.lock   - Resolved git commit per dependency (commit this for reproducible builds)
 
   Resolution order for #include <pkg/module>: .nexa/packages/ beside the source file,

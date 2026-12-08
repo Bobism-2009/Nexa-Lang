@@ -425,6 +425,121 @@ else
     rebuilt "a library that failed is tried again" "library lib" yes
 fi
 
+# ---------------------------------------------------------------------------
+# libc: "glibc" (the default) or "musl", which builds a Linux program on the
+# installed x86_64-linux / arm64-linux target instead: static, no glibc.
+# ---------------------------------------------------------------------------
+LIBC=$WORK/libc
+mkdir -p "$LIBC/home"
+printf '#include <std/io>\nfn main() {\n    io.println("hi from libc");\n}\n' > "$LIBC/main.nxa"
+libc_manifest() {  # libc_manifest <value-or-empty>
+    if [ -z "$1" ]; then
+        printf '{\n  "name": "lc",\n  "dependencies": {}\n}\n' > "$LIBC/nexapkg.json"
+    else
+        printf '{\n  "name": "lc",\n  "libc": "%s",\n  "dependencies": {}\n}\n' "$1" > "$LIBC/nexapkg.json"
+    fi
+}
+
+# A typo is refused everywhere, naming both values.
+libc_manifest "uclibc"
+out=$("$NEXAC" "$LIBC/main.nxa" --source "$LIBC/out.cpp" 2>&1)
+if [ $? -eq 0 ]; then
+    echo "FAIL libc: a bogus value built anyway"
+    fails=$((fails + 1))
+else
+    case "$out" in
+        *glibc*musl*) echo "ok libc: a bogus value is refused, naming both" ;;
+        *) echo "FAIL libc: refused without naming the two values"
+           printf '%s\n' "$out" | sed 's/^/  /' | tail -3
+           fails=$((fails + 1)) ;;
+    esac
+fi
+
+# "glibc" is the default spelled out: the same C++ as no setting at all.
+libc_manifest ""
+"$NEXAC" "$LIBC/main.nxa" --source "$LIBC/none.cpp" > /dev/null 2>&1
+libc_manifest "glibc"
+"$NEXAC" "$LIBC/main.nxa" --source "$LIBC/glibc.cpp" > /dev/null 2>&1
+if [ -s "$LIBC/none.cpp" ] && cmp -s "$LIBC/none.cpp" "$LIBC/glibc.cpp"; then
+    echo "ok libc: \"glibc\" changes nothing"
+else
+    echo "FAIL libc: \"glibc\" gave different C++ from no setting"
+    fails=$((fails + 1))
+fi
+
+# Rewriting the manifest keeps it.
+libc_manifest "musl"
+(cd "$LIBC" && HOME="$LIBC/home" "$NEXAC" nexapkg add "file:../dep" . > /dev/null 2>&1)
+if grep -q '"libc": "musl"' "$LIBC/nexapkg.json"; then
+    echo "ok libc: nexapkg rewrote the manifest and kept it"
+else
+    echo "FAIL libc: the setting was lost when nexapkg rewrote the manifest"
+    fails=$((fails + 1))
+fi
+libc_manifest "musl"
+
+case "$(uname -s)" in
+Linux)
+    # No target installed (an empty home): an error naming the target to install.
+    out=$(HOME="$LIBC/home" "$NEXAC" "$LIBC/main.nxa" -o "$LIBC/app" 2>&1)
+    if [ $? -eq 0 ]; then
+        echo "FAIL libc: musl without its target built anyway"
+        fails=$((fails + 1))
+    elif printf '%s\n' "$out" | grep -q 'nexapkg target install [a-z0-9_]*-linux'; then
+        echo "ok libc: musl without its target says which to install"
+    else
+        echo "FAIL libc: musl without its target failed without the install line"
+        printf '%s\n' "$out" | sed 's/^/  /' | tail -3
+        fails=$((fails + 1))
+    fi
+    # The real build, where the target and a clang new enough for it are here.
+    case "$(uname -m)" in x86_64) MT=x86_64-linux ;; aarch64) MT=arm64-linux ;; *) MT= ;; esac
+    if [ -n "$MT" ] && "$NEXAC" nexapkg target list 2>&1 | grep -q "^  $MT "; then
+        out=$("$NEXAC" "$LIBC/main.nxa" -o "$LIBC/app" 2>&1)
+        rc=$?
+        if [ $rc -ne 0 ] && printf '%s\n' "$out" | grep -q 'needs clang'; then
+            echo "skip libc: $MT is installed but no clang here can build it"
+        elif [ $rc -ne 0 ] || [ "$("$LIBC/app" 2>&1)" != "hi from libc" ]; then
+            echo "FAIL libc: the musl build did not build and run"
+            printf '%s\n' "$out" | sed 's/^/  /' | tail -4
+            fails=$((fails + 1))
+        elif od -A n -t x1 -j 0 -N 4096 "$LIBC/app" | grep -q '2f 6c 69 62'; then
+            echo "FAIL libc: the musl build names a dynamic loader"
+            fails=$((fails + 1))
+        else
+            echo "ok libc: musl builds and runs, with no loader ($(wc -c < "$LIBC/app") bytes)"
+            out=$("$NEXAC" "$LIBC/main.nxa" -r 2>&1)
+            case "$out" in
+                *"hi from libc"*) echo "ok libc: and --run runs it" ;;
+                *) echo "FAIL libc: --run did not run the musl build"
+                   printf '%s\n' "$out" | sed 's/^/  /' | tail -3
+                   fails=$((fails + 1)) ;;
+            esac
+        fi
+    else
+        echo "skip libc: no ${MT:-musl} target installed"
+    fi
+    ;;
+*)
+    # Elsewhere it is a note, and the program for this system is still built.
+    rm -f "$LIBC/app" "$LIBC/app.exe"
+    out=$("$NEXAC" "$LIBC/main.nxa" -o "$LIBC/app" 2>&1)
+    if [ $? -ne 0 ]; then
+        echo "FAIL libc: musl off Linux failed the build"
+        printf '%s\n' "$out" | sed 's/^/  /' | tail -3
+        fails=$((fails + 1))
+    elif ! printf '%s\n' "$out" | grep -q 'Note:.*musl'; then
+        echo "FAIL libc: musl off Linux said nothing"
+        fails=$((fails + 1))
+    elif [ ! -f "$LIBC/app" ] && [ ! -f "$LIBC/app.exe" ]; then
+        echo "FAIL libc: musl off Linux built nothing"
+        fails=$((fails + 1))
+    else
+        echo "ok libc: off Linux it is a note, and the program is built"
+    fi
+    ;;
+esac
+
 if [ $fails -eq 0 ]; then
     echo "project_settings ok"
     exit 0
