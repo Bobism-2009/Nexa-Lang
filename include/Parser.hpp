@@ -779,14 +779,54 @@ private:
     }
 
     // A C++ file the program includes that throws, catches or asks for a type at run
-    // time needs the program built with exceptions and RTTI (see noteCxxRuntime).
+    // time needs the program built with exceptions and RTTI (see noteCxxRuntime). The
+    // files it includes in quotes are read the same way. A library it includes that is
+    // not read -- neither standard nor a .h (<boost/asio.hpp>) -- may throw where NexaC
+    // cannot see, so the program's try/catch keeps C++'s exceptions (noteThrowingHeader).
     void noteCxxFile(const std::string& path) {
+        std::set<std::string> seen;
+        noteCxxFileIn(path, seen);
+    }
+    void noteCxxFileIn(const std::string& path, std::set<std::string>& seen) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const std::string key = fs::absolute(path, ec).lexically_normal().string();
+        if (!seen.insert(key).second) return;
         const std::string code = cinterop::blankComments(cinterop::readFile(path));
         bool needs = false;
         cinterop::forEachWord(code, [&](const std::string& w, size_t) {
             if (w == "throw" || w == "try" || w == "catch" || w == "dynamic_cast" || w == "typeid") needs = true;
         });
         if (needs) modules_.noteCxxRuntime();
+        auto readOnly = [](const std::string& h) {
+            const bool bare = !h.empty() && h.find_first_of("./") == std::string::npos;
+            return bare || (h.size() > 2 && h.compare(h.size() - 2, 2, ".h") == 0);
+        };
+        size_t i = 0;
+        while (i < code.size()) {
+            size_t e = code.find('\n', i);
+            if (e == std::string::npos) e = code.size();
+            size_t j = code.find_first_not_of(" \t", i);
+            if (j < e && code[j] == '#') {
+                j = code.find_first_not_of(" \t", j + 1);
+                if (j < e && code.compare(j, 7, "include") == 0) {
+                    j = code.find_first_not_of(" \t", j + 7);
+                    if (j < e && (code[j] == '"' || code[j] == '<')) {
+                        const size_t k = code.find(code[j] == '"' ? '"' : '>', j + 1);
+                        const std::string h = k < e ? code.substr(j + 1, k - j - 1) : std::string();
+                        const fs::path local = fs::path(path).parent_path() / h;
+                        if (code[j] == '"' && !h.empty() && fs::is_regular_file(local, ec)) {
+                            noteCxxFileIn(local.string(), seen);
+                        } else if (!readOnly(h)) {
+                            modules_.noteThrowingHeader();
+                        }
+                    } else if (j < e) {
+                        modules_.noteThrowingHeader();  // #include MACRO
+                    }
+                }
+            }
+            i = e + 1;
+        }
     }
 
     // <file>.main( of a C file with its own main, from here on: a call of the symbol
@@ -900,7 +940,7 @@ private:
         for (const std::string& f : seen) {
             if (includedFiles_) includedFiles_->insert(fs::path(f).string());
         }
-        modules_.noteCppHeader();
+        modules_.noteLocalHeader();
         out.push_back({AstNode::Type::CppHeaderInclude, cinterop::wrap(v), {}});
         return true;
     }
@@ -2596,7 +2636,8 @@ private:
                 if (!includeCFile(absPath, true, out)) {
                     // Its header is written for C++ as well: included as it is.
                     const std::string h = std::filesystem::path(absPath).replace_extension(".h").generic_string();
-                    modules_.noteCppHeader();
+                    noteCxxFile(h);
+                    modules_.noteLocalHeader();
                     out.push_back({AstNode::Type::CppHeaderInclude, "#include \"" + h + "\"", {}});
                 }
                 return out;
@@ -2614,7 +2655,7 @@ private:
                     includedFiles_->insert(absPath);
                 }
                 noteCxxFile(absPath);
-                modules_.noteCppHeader();
+                modules_.noteLocalHeader();
                 std::string header;
                 for (const char* e : {".hpp", ".h", ".hh", ".hxx"}) {
                     const std::filesystem::path h = std::filesystem::path(absPath).replace_extension(e);
@@ -2653,7 +2694,7 @@ private:
                 }
                 noteCxxFile(absPath);
                 includeCxxSourceBeside(absPath);
-                modules_.noteCppHeader();
+                modules_.noteLocalHeader();
                 std::string gen = std::string("#include \"") + std::filesystem::path(absPath).generic_string() + "\"";
                 return {{AstNode::Type::CppHeaderInclude, gen, {}}};
             }

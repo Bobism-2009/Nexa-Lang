@@ -47,13 +47,9 @@ printf '#include <std/gfx>\nfn main() {\n    gfx.open("x", 10, 10, 1);\n}\n' > "
 # a defer or a thread).
 cat > "$WORK/exc.nxa" <<'NXA'
 #include <std/io>
-#include <algorithm>
-fn half(n: int): int {
-    if (n % 2 != 0) { throw "odd"; }
-    return n / 2;
-}
+#include <string>
 fn main() {
-    try { io.println(half(3)); } catch (e) { io.println(e); }
+    try { io.println(std::stoi("x")); } catch (e) { io.println("not a number"); }
 }
 NXA
 printf '#include <std/io>\nfn main() {\n    try {\n        io.println("n");\n    } catch (e) {\n        io.println(e);\n    }\n}\n' > "$WORK/own.nxa"

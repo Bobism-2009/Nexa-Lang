@@ -23,9 +23,13 @@
 #   library    A --dll / --shared library catches its own errors; one it does
 #              not catch ends the host with "Uncaught error", status 1.
 #   cheader    A C standard library header (<math.h>) cannot throw: own errors.
-#   fallback   A throw NexaC cannot follow -- here in a program with a C++
-#              header, which may throw its own -- keeps C++'s exceptions, and
-#              catches the same.
+#   foreign    C and C++ that cannot throw keep NexaC's own errors too: a C file,
+#              an inline_cpp! block, a header of the program's own (and the one
+#              it includes), a C++ standard header the program names nothing of.
+#   fallback   Foreign C++ that can throw keeps C++'s exceptions, and a catch
+#              of the program's catches it: std:: named in the program, an
+#              inline_cpp! that calls a function that throws, a header whose
+#              own header throws (which also gets the exception runtime).
 # The cases in Tests/Lang/try_noexc_*.nxa check the behaviour in detail.
 #
 # Usage: Tests/throw_cases.sh [path-to-NexaC]     (run from the repo root)
@@ -368,25 +372,110 @@ fi
 run cheader
 if [ "$rc" = 0 ] && [ "$(cat "$WORK/cheader.o")" = "$(printf '4\ncaught negative')" ]; then ok "cheader: caught"; else bad "cheader runs" "status $rc, printed [$(cat "$WORK/cheader.o" 2>/dev/null)]"; fi
 
-cat > "$WORK/fallback.nxa" <<'NXA'
-#include <std/io>
-#include <algorithm>
-fn half(n: int): int {
-    if (n % 2 != 0) { throw "odd " + n; }
-    return n / 2;
+# own_kind NAME WANT: --source of $WORK/NAME.nxa is NexaC's own errors (WANT=own) or
+# C++'s exceptions (WANT=exc).
+own_kind() {
+    "$NEXAC" "$WORK/$1.nxa" --source "$WORK/$1.cpp" >/dev/null 2>&1
+    if grep -q "__nexa_err_msg" "$WORK/$1.cpp" && ! grep -q "try {" "$WORK/$1.cpp"; then kind=own
+    elif grep -q "try {" "$WORK/$1.cpp" && ! grep -q "__nexa_err_msg" "$WORK/$1.cpp"; then kind=exc
+    else kind=none; fi
+    if [ "$kind" = "$2" ]; then ok "$1: $3"; else bad "$1" "expected $2, the C++ is $kind"; fi
 }
+# runs NAME WANT: built and run, it prints WANT (lines joined by |) and exits 0.
+runs() {
+    run "$1"
+    got=$(tr '\n' '|' < "$WORK/$1.o" 2>/dev/null | sed 's/|$//')
+    if [ "$rc" = 0 ] && [ "$got" = "$2" ]; then ok "$1: runs"; else bad "$1 runs" "status $rc, printed [$got] $(head -3 "$WORK/$1.log" 2>/dev/null)"; fi
+}
+
+printf 'int c_add(int a, int b);\n' > "$WORK/clib.h"
+printf '#include "clib.h"\nint c_add(int a, int b) { return a + b; }\n' > "$WORK/clib.c"
+cat > "$WORK/cfile.nxa" <<'NXA'
+#include <std/io>
+#include "clib.h"
+fn check(n: int): int { if (n < 0) { throw "neg " + n; } return c_add(n, 1); }
 fn main() {
-    try { io.println(half(5)); } catch (e) { io.println("caught ", e); }
+    try { io.println(check(4)); io.println(check(-2)); } catch (e) { io.println("caught ", e); }
 }
 NXA
-"$NEXAC" "$WORK/fallback.nxa" --source "$WORK/fallback.cpp" >/dev/null 2>&1
-if grep -q "try {" "$WORK/fallback.cpp" && ! grep -q "__nexa_err_msg" "$WORK/fallback.cpp"; then
-    ok "fallback: a C++ header keeps C++ exceptions"
-else
-    bad fallback "expected the C++ exception form"
-fi
-run fallback
-if [ "$rc" = 0 ] && [ "$(cat "$WORK/fallback.o")" = "caught odd 5" ]; then ok "fallback: caught"; else bad "fallback runs" "status $rc, printed [$(cat "$WORK/fallback.o" 2>/dev/null)]"; fi
+own_kind cfile own "a C file cannot throw"
+runs cfile "5|caught neg -2"
+
+cat > "$WORK/inlineok.nxa" <<'NXA'
+#include <std/io>
+#include <std/inline>
+inline_cpp! { static int twice(int x) { return x * 2; } }
+fn check(n: int): int { if (n < 0) { throw "neg " + n; } return n; }
+fn main() {
+    let t = 0;
+    inline_cpp! { t = twice(21); }
+    try { io.println(check(t)); io.println(check(-t)); } catch (e) { io.println("caught ", e); }
+}
+NXA
+own_kind inlineok own "inline_cpp! that cannot throw"
+runs inlineok "42|caught neg -42"
+
+printf '#pragma once\n#include <string>\n#include "inner.hpp"\nstruct Box { int v; int get() const { return v; } };\ninline Box make_box(int v) { Box b; b.v = inner_twice(v); return b; }\n' > "$WORK/box.hpp"
+printf '#pragma once\ninline int inner_twice(int v) { return v * 2; }\n' > "$WORK/inner.hpp"
+cat > "$WORK/hppok.nxa" <<'NXA'
+#include <std/io>
+#include "box.hpp"
+fn check(n: int): int { if (n < 0) { throw "neg " + n; } return n; }
+fn main() {
+    let b: Box = make_box(3);
+    try { io.println(check(b.get())); io.println(check(-b.get())); } catch (e) { io.println("caught ", e); }
+}
+NXA
+own_kind hppok own "a header of the program's own, and the one it includes, that cannot throw"
+runs hppok "6|caught neg -6"
+
+cat > "$WORK/vectorinc.nxa" <<'NXA'
+#include <std/io>
+#include <vector>
+fn check(n: int): int { if (n < 0) { throw "neg " + n; } return n; }
+fn main() {
+    try { io.println(check(1)); io.println(check(-1)); } catch (e) { io.println("caught ", e); }
+}
+NXA
+own_kind vectorinc own "a C++ standard header the program names nothing of"
+runs vectorinc "1|caught neg -1"
+
+cat > "$WORK/fallback.nxa" <<'NXA'
+#include <std/io>
+#include <string>
+fn main() {
+    try { io.println(std::stoi("12")); io.println(std::stoi("x")); } catch (e) { io.println("caught"); }
+}
+NXA
+own_kind fallback exc "std:: named in the program keeps C++ exceptions"
+runs fallback "12|caught"
+
+cat > "$WORK/inlinethrower.nxa" <<'NXA'
+#include <std/io>
+#include <std/inline>
+fn check(n: int): int { if (n < 0) { throw "neg " + n; } return n; }
+fn main() {
+    let t = 0;
+    try {
+        inline_cpp! { t = check(-5); }
+        io.println("not here ", t);
+    } catch (e) { io.println("caught ", e); }
+}
+NXA
+own_kind inlinethrower exc "inline_cpp! calling a function that throws keeps C++ exceptions"
+runs inlinethrower "caught neg -5"
+
+mkdir -p "$WORK/deep"
+printf '#pragma once\n#include "inner_throw.hpp"\ninline int outer(int v) { return safe_div(10, v); }\n' > "$WORK/deep/outer.hpp"
+printf '#pragma once\n#include <stdexcept>\ninline int raw_div(int a, int b) { if (b == 0) throw std::runtime_error("zero"); return a / b; }\ninline int safe_div(int a, int b) { try { return raw_div(a, b); } catch (const std::exception&) { return -1; } }\n' > "$WORK/deep/inner_throw.hpp"
+cat > "$WORK/deepthrow.nxa" <<'NXA'
+#include <std/io>
+#include "deep/outer.hpp"
+fn main() {
+    io.println(outer(2), " ", outer(0));
+}
+NXA
+runs deepthrow "5 -1"
 
 echo
 echo "$pass passed, $fail failed"

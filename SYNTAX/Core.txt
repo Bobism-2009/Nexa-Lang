@@ -327,6 +327,9 @@ C / C++ HEADERS (call functions from a header — no extern fn, no inline_cpp)
       functions are called by their C++ names.
     - A C++ header or file that uses throw, try/catch, dynamic_cast or typeid has
       the program built with exceptions and RTTI; one that uses none of them, not.
+      The headers it includes in quotes are read the same way. A program's own
+      try/catch keeps NexaC's own errors with C files and with C++ that uses none
+      of them (see CLI.txt, OUTPUT SIZE).
     - The builds a C file has (native, --win, --target, --wasm, --static-lib), and
       NEXA_CXXFLAGS for the .cpp files' compile.
 

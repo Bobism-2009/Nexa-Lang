@@ -376,6 +376,19 @@ if [ "$SLIM" = 1 ]; then
     else
         bad inline_cpp_throws "build failed: $(tail -3 "$WORK/bi.log")"
     fi
+    # With try/catch/throw of the program's own as well, that C++ used to cost the
+    # whole program C++'s exceptions (229KB on Windows, 131KB on Linux): C++ that
+    # cannot throw now leaves the program's errors NexaC's own.
+    printf '#include <std/io>\n#include <std/inline>\ninline_cpp! { static int nt_twice2(int x) { return x * 2; } }\nfn check(n: int): int { if (n < 0) { throw "neg " + n; } return n; }\nfn main() {\n    let t = 0;\n    inline_cpp! { t = nt_twice2(21); }\n    try { io.println(check(t)); io.println(check(-t)); } catch (e) { io.println("caught ", e); }\n}\n' > "$WORK/icpptry.nxa"
+    if "$NEXAC" "$WORK/icpptry.nxa" -o "$WORK/icpptry$EXE" > "$WORK/bi.log" 2>&1; then
+        size=$(wc -c < "$WORK/icpptry$EXE" | tr -d ' ')
+        out=$("$WORK/icpptry$EXE" | tr -d "$CR" | tr '\n' '|')
+        if [ "$size" -ge 32768 ]; then bad inline_cpp_try "$size bytes, 32KB or more"
+        elif [ "$out" != "42|caught neg -42|" ]; then bad inline_cpp_try "printed [$out]"
+        else ok "inline_cpp_try ($size bytes)"; fi
+    else
+        bad inline_cpp_try "build failed: $(tail -3 "$WORK/bi.log")"
+    fi
     # A standard header kept a program off NexaC's own entry point as if it were a
     # library's: hello world with #include <cstring> was 13.8KB on Windows, 14.4KB
     # on Linux. Only a header of the program's own or a library's does that now.

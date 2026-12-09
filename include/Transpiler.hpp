@@ -314,11 +314,14 @@ public:
         std::ostringstream out;
         renameKeywordMembers();
         // try / catch / throw by NexaC itself, not C++ exceptions, where it can see every
-        // path an error takes. Foreign C/C++ can throw its own, so that keeps the exception
-        // runtime -- not the C standard library's headers, which cannot. A library's caller
-        // is not Nexa: see dllWrapsErrors.
-        ownErrors_ = ownErrorsAllowed_ && !modules_.hasInlineCpp() && !modules_.hasThrowingHeader() &&
-                     ownErrorsEligible();
+        // path an error takes. Foreign C++ that can throw its own keeps the exception
+        // runtime: inline_cpp! or an included C++ file that throws or catches, a library
+        // NexaC cannot read, and std:: named in the program. C, the C++ that cannot throw,
+        // and a standard-library throw inside it (which ends the program with its message,
+        // as in a program without try/catch) do not. A library's caller is not Nexa: see
+        // dllWrapsErrors.
+        ownErrors_ = ownErrorsAllowed_ && !modules_.inlineCppNeedsCxxRuntime() && !modules_.hasThrowingHeader() &&
+                     !astNamesStd(ast_) && ownErrorsEligible();
         if (!ownErrors_) { mayThrowFns_.clear(); mayThrowMethods_.clear(); ownErrLambdas_.clear(); valueCalls_.clear(); fnValuesThrow_ = false; throwingDefers_.clear(); throwingGlobals_.clear(); deferJumps_.clear(); deferJumpKinds_.clear(); }
 
         if (target_ == CppTarget::Wasm) {
@@ -2946,7 +2949,39 @@ static std::string __nexa_err_msg;
                 throwingGlobals_.insert(&n);
             }
         }
-        return true;
+        // inline_cpp! that names a function or method that can throw: a call from C++
+        // would leave the error flag set with nothing to test it.
+        bool cppCallsThrowing = false;
+        std::function<void(const AstNode&)> cppScan = [&](const AstNode& n) {
+            if (n.type == AstNode::Type::InlineCpp) {
+                cinterop::forEachWord(n.value, [&](const std::string& w, size_t) {
+                    if (mayThrowFns_.count(w) || mayThrowMethods_.count(w)) cppCallsThrowing = true;
+                });
+            }
+            for (const AstNode& c : n.children) cppScan(c);
+            for (const AstNode& c : n.paramDefaults) cppScan(c);
+        };
+        for (const AstNode& n : ast_) cppScan(n);
+        return !cppCallsThrowing;
+    }
+
+    // Whether the program names something of the C++ standard library (std::stoi(s),
+    // a std::vector<int>), whose throws a try/catch of the program is to catch.
+    static bool astNamesStd(const std::vector<AstNode>& ast) {
+        auto isStd = [](const std::string& s) { return s.find("std::") != std::string::npos; };
+        // A name or a type, never a literal's text or C++ of the program's own.
+        std::function<bool(const AstNode&)> has = [&](const AstNode& n) {
+            const bool named = n.type == AstNode::Type::FnCall || n.type == AstNode::Type::ExprVarRef ||
+                               n.type == AstNode::Type::ExprCast || n.type == AstNode::Type::ExprNew ||
+                               n.type == AstNode::Type::ExprSizeof || n.type == AstNode::Type::ExprStructLit;
+            if ((named && isStd(n.value)) || isStd(n.declType) || isStd(n.fnReturnType)) return true;
+            for (const std::string& t : n.paramTypes) if (isStd(t)) return true;
+            for (const AstNode& c : n.children) if (has(c)) return true;
+            for (const AstNode& c : n.paramDefaults) if (has(c)) return true;
+            return false;
+        };
+        for (const AstNode& n : ast) if (has(n)) return true;
+        return false;
     }
 
 private:

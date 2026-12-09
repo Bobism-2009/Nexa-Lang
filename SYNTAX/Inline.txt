@@ -58,7 +58,10 @@ and RTTI, off NexaC's own entry point: about 190KB on Windows. Any other block -
 extern "C" helpers over the C library, the standard headers, <windows.h> -- costs
 only its own code: a block with one function is a 6KB program on Windows, not
 226KB. Compiled that way, a standard-library throw inside it ends the program
-with its message, as an uncaught one did.
+with its message, as an uncaught one did. Such a block also leaves the program's
+own try/catch/throw without C++ exceptions, unless the block calls a function
+of the program's that can throw: then the whole program keeps them, so the
+error reaches the catch.
 
 <fstream> and <iostream> bring libc++'s streams and locales (about 300KB on
 Windows) wherever they are used; fopen/fseek/fwrite do the same work for little.

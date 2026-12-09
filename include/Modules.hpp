@@ -321,10 +321,14 @@ public:
         enabled_.insert(path);
     }
 
-    // A C/C++ header, by the name it was included as. One of the C standard library's
-    // (<string.h>, <cmath>, ...) declares functions that cannot throw; any other may
-    // throw C++ exceptions of its own, for a try/catch of the program to catch.
-    void noteCppHeader(const std::string& name = std::string()) {
+    // A C/C++ header in angle brackets, by the name it was included as. The C standard
+    // library's (<string.h>, <cmath>, ...) declare functions that cannot throw. The C++
+    // standard library's (<vector>, <fstream>) can, but only through a std:: name, which
+    // the transpiler sees in the program (astNamesStd). A .h is read as C, as it is in
+    // inline_cpp! (see inlineCppNeedsCxxRuntime). Any other -- <boost/asio.hpp>,
+    // <QtCore/QString> -- is a library NexaC cannot read, whose functions may throw C++
+    // exceptions of their own for a try/catch of the program to catch.
+    void noteCppHeader(const std::string& name) {
         hasCppHeader_ = true;
         static const char* const cStd[] = {"assert", "ctype", "errno", "fenv", "float", "inttypes", "iso646",
                                            "limits", "locale", "math", "signal", "stdarg", "stdbool", "stddef",
@@ -333,7 +337,9 @@ public:
         for (const char* h : cStd) {
             if (name == std::string(h) + ".h" || name == "c" + std::string(h)) isStd = true;
         }
-        if (!isStd) hasThrowingHeader_ = true;
+        const bool bare = !name.empty() && name.find_first_of("./") == std::string::npos;
+        const bool cHeader = name.size() > 2 && name.compare(name.size() - 2, 2, ".h") == 0;
+        if (!isStd && !bare && !cHeader) hasThrowingHeader_ = true;
         // The C++ standard library's own (<cstring>, <fstream>, <vector>) start nothing
         // and need nothing from the C runtime's startup; a header of the program's own or
         // a library's ("mine.h", <SDL2/SDL.h>), or the standard's threads, may.
@@ -346,13 +352,25 @@ public:
         if (foreign) hasForeignHeader_ = true;
     }
 
+    // A header of the program's own, in quotes: C, which cannot throw, or C++ whose text
+    // the parser read (noteCxxRuntime when it throws, noteThrowingHeader when it includes
+    // a library that is not read).
+    void noteLocalHeader() {
+        hasCppHeader_ = true;
+        hasForeignHeader_ = true;
+    }
+    void noteThrowingHeader() {
+        hasThrowingHeader_ = true;
+    }
+
     // Whether a header other than the C and C++ standard libraries' was included (see
     // noteCppHeader): only that keeps a program off NexaC's own entry point.
     bool hasForeignHeader() const {
         return hasForeignHeader_;
     }
 
-    // Whether a header other than the C standard library's was included (see noteCppHeader).
+    // Whether a header was included whose functions may throw C++ exceptions NexaC cannot
+    // see (see noteCppHeader); one that can be read and throws sets noteCxxRuntime instead.
     bool hasThrowingHeader() const {
         return hasThrowingHeader_;
     }
