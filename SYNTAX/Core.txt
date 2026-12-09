@@ -884,6 +884,14 @@ SLICES ([]T)
       let n = len(xs.filter(fn (x) { return x > lim; }));
       let total = xs.filter(is_even).map(fn (x) { return x * x; }).sum();
 
+    A literal that leaves its parameter alone and changes nothing outside
+    itself gets each struct, string or list element by reference, not as a
+    copy. In a program with two filter calls or more, those on lists of
+    structs, strings or lists share one loop for each element type, which
+    calls the literal through a function pointer. Each element costs a
+    little more than in place, and each call after the first is a few
+    hundred bytes smaller.
+
   SORT_BY
     xs.sort_by(f) sorts xs in place in the order f gives. f takes two elements
     and returns true when the first goes before the second -- a `<`, written
@@ -897,7 +905,10 @@ SLICES ([]T)
 
     It works on any element type, structs included. As with the five above, a
     literal's parameters need no types (a and b are elements), and it is
-    called in place, not through a std::function.
+    called in place, not through a std::function. In a program with two
+    sort_by calls or more, those on lists of structs, strings or lists share
+    one sort for each element type, which calls f through a function
+    pointer: each sort after the first is about 2KB smaller.
 
     The sort is stable: elements f does not put apart keep the order they had.
     Sort by name and then sort_by age, and people of one age stay in name order.

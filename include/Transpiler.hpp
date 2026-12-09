@@ -1042,6 +1042,7 @@ public:
         semCheckShapePlaces();
         semCheckTypeParams();
         analyzeParamPassing();
+        countSliceFnCalls();
 
         // A struct that keys a map needs an order (std::map sorts its keys): field by
         // field, in the order written. Only those get one, and the structs inside them,
@@ -2084,7 +2085,9 @@ public:
             const size_t at = src.find(kNoneMarker);
             if (at != std::string::npos) src.replace(at, std::string(kNoneMarker).size(), needNoneFail_ ? kNoneRuntime : "");
             const size_t sat = src.find(kSortMarker);
-            if (sat != std::string::npos) src.replace(sat, std::string(kSortMarker).size(), needSort_ ? kSortRuntime : "");
+            if (sat != std::string::npos) src.replace(sat, std::string(kSortMarker).size(),
+                                                       std::string(needSort_ ? kSortRuntime : "") + (needSortByFn_ ? kSortByRuntime : "") +
+                                                       (needFilterFn_ ? kFilterRuntime : ""));
             const size_t strat = src.find(kStrMarker);
             if (strat != std::string::npos) {
                 std::string defs;
@@ -3499,6 +3502,7 @@ private:
 
     void analyzeParamPassing() {
         paramByRef_.clear();
+        lambdaRefOk_.clear();
         passGlobalTypes_.clear();
         // Exported DLL functions keep the C ABI their declaration promises.
         if (buildDll_) return;
@@ -3594,7 +3598,53 @@ private:
             }
             paramByRef_[f.node] = std::move(byRef);
         }
+
+        // A literal handed to xs.find / any / all / filter / map / sort_by is called once
+        // per element (per comparison, for sort_by): a struct or string parameter taken by
+        // value is a copy each time, and the copy's code at each place it is called. It
+        // may take the element by const reference when it changes nothing outside itself
+        // -- not the slice, which a reference into would see move -- and calls nothing
+        // that does. Whether it changes the parameter is asked when its type is known.
+        std::set<std::string> writerNames;
+        for (const PassFn& f : fns) {
+            if (f.writes) writerNames.insert(f.node->value);
+        }
+        std::function<void(const AstNode&)> lambdas = [&](const AstNode& n) {
+            if (n.type != AstNode::Type::ExprLambda) return;
+            std::set<std::string> inside(n.paramNames.begin(), n.paramNames.end());
+            std::set<std::string> outside = globals;
+            std::function<void(const AstNode&)> names = [&](const AstNode& x) {
+                if (x.type == AstNode::Type::Variable) inside.insert(x.value);
+                else if (!x.value.empty()) outside.insert(x.value);
+            };
+            for (const AstNode& s : n.children) walkAstNode(s, names);
+            for (const std::string& v : inside) outside.erase(v);
+            std::set<std::string> calls;
+            collectCalledNames(n, calls);
+            for (const std::string& c : calls) {
+                if (writerNames.count(c)) return;
+            }
+            if (!bodyWritesNonLocal(n, outside)) lambdaRefOk_.insert(&n);
+        };
+        for (const AstNode& n : ast_) walkAstNode(n, lambdas);
+        for (const AstNode& n : structInst_) walkAstNode(n, lambdas);
     }
+
+    // How many xs.filter / xs.sort_by calls the program makes (kSortByRuntime): by name,
+    // since the receiver's type is known only when it is emitted.
+    void countSliceFnCalls() {
+        sharedSliceFns_.clear();
+        std::map<std::string, int> calls;
+        std::function<void(const AstNode&)> visit = [&](const AstNode& n) {
+            if ((n.type == AstNode::Type::FnCall || n.type == AstNode::Type::ExprCall) && n.initValue == "." &&
+                n.children.size() == 2 && (n.value == "filter" || n.value == "sort_by")) {
+                if (++calls[n.value] == 2) sharedSliceFns_.insert(n.value);
+            }
+        };
+        for (const AstNode& n : ast_) walkAstNode(n, visit);
+        for (const AstNode& n : structInst_) walkAstNode(n, visit);
+    }
+    std::set<const AstNode*> lambdaRefOk_;
 
     bool paramIsByRef(const AstNode& fn, size_t i) const {
         auto it = paramByRef_.find(&fn);
@@ -5953,6 +6003,15 @@ private:
                     const std::string open = emitAtFileScope_ ? "([]() { " : "([&]() { ";
                     if (e.value == "any") return done(open + setup + loop + " { if (__f(__v[__i])) return true; } return false; })()");
                     if (e.value == "all") return done(open + setup + loop + " { if (!__f(__v[__i])) return false; } return true; })()");
+                    if (e.value == "filter" && sharedSliceFns_.count("filter") && typeIsHeavyParam(nexaSliceElem(recvBare))) {
+                        // Over structs, strings or slices, the loop is __nexa_filter<T>, one per
+                        // element type (kFilterRuntime), and f reaches it through the thunk.
+                        needFilterFn_ = true;
+                        const std::string T = nexaTypeToCpp(nexaSliceElem(recvBare));
+                        return done(open + "auto&& __f = " + f + "; return __nexa_filter<" + T + ">(" + recv +
+                                    ", {[](const void* __k, const " + T + "& __x) -> bool {"
+                                    " return (*(std::remove_reference_t<decltype(__f)>*)__k)(__x); }, (const void*)&__f}); })()");
+                    }
                     if (e.value == "filter") {
                         // Made at the input's size, filled from the front and cut to what
                         // was kept: one allocation, and no push_back growth path per type.
@@ -6031,7 +6090,18 @@ private:
                     std::string f = emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
                     bareLambda_ = false;
                     if (valueRaises) f = ownErrGuard(f);
-                    const std::string sorted = emitSliceSortBy(recv, f, nexaTypeToCpp(nexaSliceElem(recvBare)), lamOpen());
+                    const std::string elemT = nexaSliceElem(recvBare);
+                    std::string sorted;
+                    if (sharedSliceFns_.count("sort_by") && typeIsHeavyParam(elemT)) {
+                        // The shared sort (kSortByRuntime): f reaches it through the thunk.
+                        needSortByFn_ = true;
+                        const std::string T = nexaTypeToCpp(elemT);
+                        sorted = lamOpen() + " auto&& __f = " + f + "; __nexa_sort_by<" + T + ">(" + recv +
+                                 ", {[](const void* __k, const " + T + "& __a, const " + T + "& __b) -> bool {"
+                                 " return (*(std::remove_reference_t<decltype(__f)>*)__k)(__a, __b); }, (const void*)&__f}); })()";
+                    } else {
+                        sorted = emitSliceSortBy(recv, f, nexaTypeToCpp(elemT), lamOpen());
+                    }
                     if (valueRaises || (ownErrors_ && ownErrLambdas_.count(&e.children[1]))) return errChecked(sorted, true);
                     return sorted;
                 }
@@ -10075,6 +10145,68 @@ template <class __I> inline const char& __nexa_ix(const std::string& __s, __I __
     // A function, not a lambda at each call: a program with several sorts of one
     // element type carries the code once.
     mutable bool needSort_ = false;
+    // sort_by and filter over a slice of structs, strings or slices (typeIsHeavyParam):
+    // the loop is a function, and each call hands it the literal through a small
+    // captureless thunk. Written inline at each call, as for ints, every use carried the
+    // whole sort or the vector building, with the element's copy and move inlined at each
+    // step -- about 2KB for each sort_by of a struct, 700 bytes for each filter. Only
+    // where the program has two calls or more (sharedSliceFns_): one call written inline
+    // is ~100 bytes smaller than the function and its thunk, and its literal inlines.
+    // The thunk and f travel in a struct on the stack (__nexa_test, __nexa_order), not
+    // as two arguments: clang's function specialization (on at -O2 on Linux) made a copy
+    // of the shared function for each constant function pointer it was handed.
+    // __nexa_sort_by<T> is the inline sort's algorithm (emitSliceSortBy), stable, with f
+    // called through the thunk. It moves the elements, not indexes to them: an index
+    // sort reads the elements in scattered order and was ~1.8x slower on 300,000 records.
+    mutable bool needSortByFn_ = false;
+    std::set<std::string> sharedSliceFns_;  // "filter" / "sort_by", when called twice or more
+    mutable bool needFilterFn_ = false;
+    static constexpr const char* kSortByRuntime = R"NEXA_SORTBY(template <class __T> struct __nexa_order { bool (*f)(const void*, const __T&, const __T&); const void* c; };
+template <class __T> __attribute__((noinline)) static void __nexa_sort_by(std::vector<__T>& __v, const __nexa_order<__T>& __o) {
+    bool (*const __lt)(const void*, const __T&, const __T&) = __o.f;
+    const void* const __c = __o.c;
+    const size_t __n = __v.size();
+    for (size_t __s = 0; __s < __n; __s += 32) {
+        const size_t __e = __n - __s > 32 ? __s + 32 : __n;
+        for (size_t __i = __s + 1; __i < __e; __i++) {
+            __T __x = std::move(__v[__i]);
+            size_t __j = __i;
+            for (; __j > __s && __lt(__c, __x, __v[__j - 1]); __j--) __v[__j] = std::move(__v[__j - 1]);
+            __v[__j] = std::move(__x);
+        }
+    }
+    if (__n <= 32) return;
+    std::vector<__T> __b(__n);
+    __T* __src = __v.data();
+    __T* __dst = __b.data();
+    bool __inB = false;
+    for (size_t __w = 32; __w < __n; __w *= 2) {
+        for (size_t __lo = 0; __lo < __n; __lo += 2 * __w) {
+            const size_t __m = __n - __lo > __w ? __lo + __w : __n;
+            const size_t __hi = __n - __m > __w ? __m + __w : __n;
+            size_t __i = __lo, __j = __m, __k = __lo;
+            while (__i < __m && __j < __hi) {
+                if (__lt(__c, __src[__j], __src[__i])) __dst[__k++] = std::move(__src[__j++]);
+                else __dst[__k++] = std::move(__src[__i++]);
+            }
+            while (__i < __m) __dst[__k++] = std::move(__src[__i++]);
+            while (__j < __hi) __dst[__k++] = std::move(__src[__j++]);
+        }
+        __T* __t = __src; __src = __dst; __dst = __t;
+        __inB = !__inB;
+    }
+    if (__inB) for (size_t __i = 0; __i < __n; __i++) __v[__i] = std::move(__b[__i]);
+}
+)NEXA_SORTBY";
+    static constexpr const char* kFilterRuntime = R"NEXA_FILTER(template <class __T> struct __nexa_test { bool (*f)(const void*, const __T&); const void* c; };
+template <class __T> __attribute__((noinline)) static std::vector<__T> __nexa_filter(const std::vector<__T>& __v, const __nexa_test<__T>& __t) {
+    std::vector<__T> __r(__v.size());
+    size_t __k = 0;
+    for (size_t __i = 0; __i < __v.size(); __i++) if (__t.f(__t.c, __v[__i])) __r[__k++] = __v[__i];
+    __r.erase(__r.begin() + __k, __r.end());
+    return __r;
+}
+)NEXA_FILTER";
     static constexpr const char* kSortMarker = "// [nexa:sort]\n";
     static constexpr const char* kStrMarker = "// [nexa:str]\n";
     // The string methods, each one function in the program, written once if a call
@@ -14201,7 +14333,13 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             if (i) sig += ", ";
             std::string nexaT = (i < pts.size()) ? pts[i] : "int";
             std::string pname = preserveNames_ ? preservedVarName(e.paramNames[i], localMap) : ("__nexa_lam_" + std::to_string(i));
-            sig += nexaTypeToCpp(nexaT) + " " + pname;
+            // Handed to a slice function and safe for it (lambdaRefOk_): the element by reference.
+            bool byRef = false;
+            if (bare && lambdaRefOk_.count(&e) && typeIsHeavyParam(nexaT)) {
+                std::set<std::string> seen;
+                byRef = !bodyMutatesName(e.children, e.paramNames[i], nexaT, !typeMentionsMap(nexaT, seen));
+            }
+            sig += (byRef ? "const " + nexaTypeToCpp(nexaT) + "&" : nexaTypeToCpp(nexaT)) + " " + pname;
             localMap[e.paramNames[i]] = pname;
             localStr[e.paramNames[i]] = (nexaT == "string");
             localFloat[e.paramNames[i]] = nexaIsFloatType(nexaT);

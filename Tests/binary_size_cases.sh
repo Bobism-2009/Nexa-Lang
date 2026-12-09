@@ -66,6 +66,9 @@
 #   upnp       Windows and Linux: a tcp server that calls upnp.forward is built
 #              under 16KB on Windows and 24KB on Linux.
 #
+#   struct_slice_fns  Windows and Linux (x86-64): two sort_by and two filter calls
+#              on a list of structs, under 10KB on Windows and 18KB on Linux.
+#
 #   sh Tests/binary_size_cases.sh           (from the repo root)
 #
 # Usage: Tests/binary_size_cases.sh [path-to-NexaC]
@@ -350,6 +353,27 @@ if [ -n "$NET_HTTP_MAX" ]; then
         else ok "udp ($size bytes)"; fi
     else
         bad udp "build failed: $(tail -3 "$WORK/bu.log")"
+    fi
+fi
+
+# sort_by and filter on a list of structs: each literal took its struct by value,
+# a copy of the struct (and its string) at every call, and each sort carried the
+# whole merge sort with a string's move inlined at every step -- 12KB on Windows and
+# 20KB on Linux for two of each. Now 9KB / 16KB: a literal that changes nothing gets
+# the element by reference, and two calls or more share one sort or filter.
+SLICE_FN_MAX=
+[ "$WINDOWS" = 1 ] && SLICE_FN_MAX=10240
+[ "$HELLO_MAX" = 4608 ] && [ "$WINDOWS" != 1 ] && SLICE_FN_MAX=18432
+if [ -n "$SLICE_FN_MAX" ]; then
+    printf '#include <std/io>\nstruct Item { name: string; qty: int; }\nfn main() {\n    let n = io.to_int("40");\n    let items: []Item;\n    let i = 0;\n    while (i < n) { items.push(Item { name: "item-" + ((i * 7) %% n), qty: (i * 5) %% 13 }); i += 1; }\n    items.sort_by(fn (a, b) { return a.qty < b.qty; });\n    let low = items.filter(fn (it) { return it.qty < 3; });\n    items.sort_by(fn (a, b) { return a.name < b.name; });\n    let early = items.filter(fn (it) { return it.name < "item-2"; });\n    io.println(items[0].name, " ", items[39].name, " ", len(low), " ", low[0].qty, " ", len(early), " ", items.any(fn (it) { return it.qty == 12; }));\n}\n' > "$WORK/slicefn.nxa"
+    if "$NEXAC" "$WORK/slicefn.nxa" -o "$WORK/slicefn$EXE" > "$WORK/bs.log" 2>&1; then
+        size=$(wc -c < "$WORK/slicefn$EXE" | tr -d ' ')
+        out=$("$WORK/slicefn$EXE" | tr -d "$CR")
+        if [ "$size" -ge "$SLICE_FN_MAX" ]; then bad struct_slice_fns "$size bytes, $SLICE_FN_MAX or more"
+        elif [ "$out" != "item-0 item-9 10 0 12 true" ]; then bad struct_slice_fns "printed [$out]"
+        else ok "struct_slice_fns ($size bytes)"; fi
+    else
+        bad struct_slice_fns "build failed: $(tail -3 "$WORK/bs.log")"
     fi
 fi
 

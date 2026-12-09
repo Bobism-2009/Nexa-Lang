@@ -1186,7 +1186,7 @@ inline void dropSectionHeaders(const std::string& path) {
         const size_t p = (size_t)phoff + i * phent;
         const unsigned long long off = get(p + (is64 ? 8 : 4), w), filesz = get(p + (is64 ? 32 : 16), w);
         if (off + filesz > b.size()) return;
-        end = std::max(end, off + filesz);
+        end = (std::max)(end, off + filesz);  // parenthesized: <windows.h> defines max
     }
     if (end >= b.size()) return;
     put(is64 ? 0x28 : 0x20, w, 0);                    // e_shoff

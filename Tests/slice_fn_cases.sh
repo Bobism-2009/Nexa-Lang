@@ -2,6 +2,10 @@
 # xs.find(f), xs.any(f), xs.all(f), xs.filter(f), xs.map(f): slice methods that
 # take a function of one element, and xs.sort_by(f), which takes a function of two.
 #
+# Over structs, strings or slices, a program with two filter calls or more (or two
+# sort_by calls) shares one function for them, and each call hands it its literal
+# through a thunk; one call is written inline. Both forms are run here.
+#
 # Usage: Tests/slice_fn_cases.sh [path-to-NexaC]   (from the repo root)
 
 set -u
@@ -235,6 +239,102 @@ fn main() {
     ns.sort_by(fn (a, b) { return a > b; });
     io.println(bad, " ", len(rs), " ", ns[0], " ", ns[999]);
 }' "0 5000 999 0"
+
+run_eq "shared: two sort_by and two filter over structs, stable past one run" \
+'#include <std/io>
+struct R { key: int; at: int; tag: string; }
+fn main() {
+    let rs: []R;
+    let i = 0;
+    while (i < 5000) { rs.push(R { key: (i * 7919) % 13, at: i, tag: "t" + (i % 7) }); i += 1; }
+    rs.sort_by(fn (a, b) { return a.key < b.key; });
+    let bad = 0;
+    let j = 1;
+    while (j < len(rs)) {
+        if (rs[j - 1].key > rs[j].key) { bad += 1; }
+        if (rs[j - 1].key == rs[j].key && rs[j - 1].at > rs[j].at) { bad += 1; }
+        j += 1;
+    }
+    rs.sort_by(fn (a, b) { return a.tag > b.tag; });
+    j = 1;
+    while (j < len(rs)) {
+        if (rs[j - 1].tag < rs[j].tag) { bad += 1; }
+        if (rs[j - 1].tag == rs[j].tag && rs[j - 1].key > rs[j].key) { bad += 1; }
+        if (rs[j - 1].tag == rs[j].tag && rs[j - 1].key == rs[j].key && rs[j - 1].at > rs[j].at) { bad += 1; }
+        j += 1;
+    }
+    let sixes = rs.filter(fn (r) { return r.tag == "t6"; });
+    let few = rs.filter(fn (r) { return r.at < 3; });
+    io.println(bad, " ", len(rs), " ", rs[0].tag, " ", len(sixes), " ", len(few), " ", few[0].at, few[1].at, few[2].at);
+}' "0 5000 t6 714 3 210"
+
+run_eq "shared: strings, slices, short and empty, a literal that writes what it captures" \
+'#include <std/io>
+fn main() {
+    let ws = ["pear", "fig", "apple", "kiwi", "date", "plum"];
+    ws.sort_by(fn (a, b) { return len(a) < len(b); });
+    let ls: [][]int = [[3, 1], [1], [2, 2, 2], []];
+    let calls = 0;
+    ls.sort_by(fn (a, b) { calls += 1; return len(a) > len(b); });
+    let none: []string;
+    none.sort_by(fn (a, b) { return a < b; });
+    let one = ["x"];
+    one.sort_by(fn (a, b) { return a < b; });
+    let seen: []string;
+    let fours = ws.filter(fn (w) { seen.push(w); return len(w) == 4; });
+    let empty = none.filter(fn (w) { return true; });
+    io.println(ws.join(","), " ", len(ls[0]), len(ls[3]), " ", calls > 0, " ", len(none), one[0], " ",
+               fours.join(","), " ", len(seen), " ", len(empty));
+}' "fig,pear,kiwi,date,plum,apple 30 true 0x pear,kiwi,date,plum 6 0"
+
+run_eq "shared: filter at file scope, and a literal that throws" \
+'#include <std/io>
+struct P { name: string; age: int; }
+let people: []P = [P { name: "ann", age: 36 }, P { name: "bo", age: 25 }, P { name: "cy", age: 41 }];
+let older = people.filter(fn (p) { return p.age > 30; });
+fn check(p: P): bool { if (p.age > 40) { throw "too old: " + p.name; } return true; }
+fn main() {
+    try {
+        let ok = people.filter(fn (p) { return check(p); });
+        io.println("no error ", len(ok));
+    } catch (e) {
+        io.println("caught ", e);
+    }
+    io.println(len(older), " ", older[1].name);
+}' "caught too old: cy
+2 cy"
+
+src_has() {
+    label=$1
+    printf '%s\n' "$2" > "$WORK/s.nxa"
+    if ! "$NEXAC" "$WORK/s.nxa" --source "$WORK/s.cpp" >/dev/null 2>&1; then
+        bad "$label" "NexaC refused it"
+        return
+    fi
+    n=$(grep -c "$3" "$WORK/s.cpp")
+    if [ "$4" = yes ]; then want=1; else want=0; fi
+    if [ "$n" -gt 0 ]; then got=1; else got=0; fi
+    if [ "$got" = "$want" ]; then ok "$label"; else bad "$label" "$3: $n lines"; fi
+}
+src_has "two sort_by over structs share one sort" '#include <std/io>
+struct P { n: string; }
+fn main() { let ps = [P { n: "b" }, P { n: "a" }]; ps.sort_by(fn (a, b) { return a.n < b.n; }); ps.sort_by(fn (a, b) { return a.n > b.n; }); io.println(ps[0].n); }' \
+'__nexa_sort_by(' yes
+src_has "one sort_by over structs stays inline" '#include <std/io>
+struct P { n: string; }
+fn main() { let ps = [P { n: "b" }, P { n: "a" }]; ps.sort_by(fn (a, b) { return a.n < b.n; }); io.println(ps[0].n); }' \
+'__nexa_sort_by(' no
+src_has "two sort_by over ints stay inline" '#include <std/io>
+fn main() { let xs = [2, 1]; xs.sort_by(fn (a, b) { return a < b; }); xs.sort_by(fn (a, b) { return a > b; }); io.println(xs[0]); }' \
+'__nexa_sort_by(' no
+src_has "a literal that reads its struct takes it by reference" '#include <std/io>
+struct P { n: string; }
+fn main() { let ps = [P { n: "b" }]; io.println(len(ps.filter(fn (p) { return p.n == "b"; }))); }' \
+'const __nexa_S0& __nexa_lam_0' yes
+src_has "a literal that writes outside itself takes a copy" '#include <std/io>
+struct P { n: string; }
+fn main() { let ps = [P { n: "b" }]; let k = 0; io.println(len(ps.filter(fn (p) { k += 1; return p.n == "b"; })), k); }' \
+'const __nexa_S0& __nexa_lam_0' no
 
 expect_has "sort_by takes two elements" '#include <std/io>
 fn main() { let xs = [1]; xs.sort_by(fn (a: int) { return a > 1; }); }' \
