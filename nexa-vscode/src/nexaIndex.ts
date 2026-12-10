@@ -8,6 +8,8 @@ const TYPE_RE = /^[ \t]*(?:priv\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
 const SHAPE_RE = /\bshape\s+([A-Za-z_][A-Za-z0-9_]*)\b/g;
 const LET_RE = /^[ \t]*(?:priv\s+)?(?:let|const)\s+(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:[:=;]|$)/gm;
 const DEFINE_RE = /^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)/gm;
+// let (a, _, b) = t; takes a tuple apart: each name but _ is a variable.
+const LET_TUPLE_RE = /^[ \t]*let\s*\(([^()]*)\)\s*=/gm;
 
 /** Replace // and / ** / with spaces. Same length as input for offset mapping. */
 export function maskComments(s: string): string {
@@ -195,6 +197,29 @@ function indexLetBindings(
       ),
       defLine: defStartPos.line,
     });
+  }
+  LET_TUPLE_RE.lastIndex = 0;
+  while ((m = LET_TUPLE_RE.exec(masked)) !== null) {
+    const inside = m[1]!;
+    const insideAt = m.index + m[0]!.indexOf("(") + 1;
+    const defStartPos = doc.positionAt(m.index);
+    const line = doc.lineAt(defStartPos.line);
+    const nameRe = /[A-Za-z_][A-Za-z0-9_]*/g;
+    let n: RegExpExecArray | null;
+    while ((n = nameRe.exec(inside)) !== null) {
+      if (n[0] === "_") {
+        continue;
+      }
+      const nameStart = doc.positionAt(insideAt + n.index);
+      const nameEnd = doc.positionAt(insideAt + n.index + n[0].length);
+      out.push({
+        name: n[0],
+        kind: "variable",
+        nameRange: new vscode.Range(nameStart, nameEnd),
+        lineRange: new vscode.Range(defStartPos.line, 0, defStartPos.line, line.text.length),
+        defLine: defStartPos.line,
+      });
+    }
   }
   return out;
 }

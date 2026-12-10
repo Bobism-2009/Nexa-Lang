@@ -278,8 +278,8 @@
   },
   "Nexa: match Option": {
     "prefix": "matchopt",
-    "body": ["match (${1:opt}) {", "\tSome { ${2:v} } => ${3:v},", "\tNone => ${0:fallback},", "}"],
-    "description": "match on an Option: Some { value } or None"
+    "body": ["match (${1:opt}) {", "\tSome(${2:v}) => ${3:v},", "\tNone => ${0:fallback},", "}"],
+    "description": "match on an Option: Some(v) or None"
   },
   "Nexa: for range": {
     "prefix": "forrange",
@@ -325,5 +325,25 @@
     "prefix": "filter",
     "body": ["${1:xs}.filter(fn (${2:x}) { return ${0:true}; })"],
     "description": "Keep the elements a function says yes to"
+  },
+  "Nexa: match Result": {
+    "prefix": "matchres",
+    "body": ["match (${1:r}) {", "\tOk(${2:v}) => ${3:io.println(v)},", "\tErr(${4:e}) => ${0:io.eprintln(e)},", "}"],
+    "description": "match a Result: Ok(v) or Err(e)"
+  },
+  "Nexa: for index, item": {
+    "prefix": "forix",
+    "body": ["for (${1:i}, ${2:x} in ${3:xs}) {", "\t$0", "}"],
+    "description": "Loop with the index and the item"
+  },
+  "Nexa: let tuple": {
+    "prefix": "lettup",
+    "body": ["let (${1:a}, ${2:b}) = ${0:value};"],
+    "description": "Take a tuple apart (_ skips a part)"
+  },
+  "Nexa: fn returning a tuple": {
+    "prefix": "fntup",
+    "body": ["fn ${1:name}($2): (${3:int}, ${4:int}) {", "\treturn (${5:a}, ${0:b});", "}"],
+    "description": "A function that gives back two values"
   }
 }

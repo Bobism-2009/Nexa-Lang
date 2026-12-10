@@ -245,16 +245,28 @@
     "numbers": {
       "patterns": [
         {
-          "name": "constant.numeric.float.nexa",
-          "match": "-?\\b\\d+\\.\\d+\\b"
+          "name": "constant.numeric.hex.nexa",
+          "match": "-?\\b0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*\\b"
+        },
+        {
+          "name": "constant.numeric.binary.nexa",
+          "match": "-?\\b0[bB][01](?:_?[01])*\\b"
         },
         {
           "name": "constant.numeric.float.nexa",
-          "match": "(?<![\\.\\w])-?\\.\\d+\\b"
+          "match": "-?\\b\\d(?:_?\\d)*\\.\\d(?:_?\\d)*(?:[eE][+-]?\\d+)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.nexa",
+          "match": "-?\\b\\d(?:_?\\d)*[eE][+-]?\\d+\\b"
+        },
+        {
+          "name": "constant.numeric.float.nexa",
+          "match": "(?<![\\.\\w\\)\\]])-?\\.\\d+(?:[eE][+-]?\\d+)?\\b"
         },
         {
           "name": "constant.numeric.integer.nexa",
-          "match": "-?\\b\\d+\\b"
+          "match": "-?\\b\\d(?:_?\\d)*\\b"
         }
       ]
     },
