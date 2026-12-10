@@ -254,6 +254,16 @@ public:
             } else if (c == '.' && pos_ + 1 < source_.size() && source_[pos_ + 1] == '.') {
                 tokens.push_back({TokenType::DotDot, "..", line_});
                 pos_ += 2;
+            } else if (c == '.' && pos_ + 1 < source_.size() && isDigit(source_[pos_ + 1]) && !tokens.empty() &&
+                       (tokens.back().type == TokenType::Identifier || tokens.back().type == TokenType::RParen ||
+                        tokens.back().type == TokenType::RBracket)) {
+                // t.0 after a value is a tuple's first part: its field _0. t.0.1 takes the
+                // second part of that.
+                tokens.push_back({TokenType::Dot, ".", line_});
+                pos_++;
+                std::string field = "_";
+                while (pos_ < source_.size() && isDigit(source_[pos_])) field += source_[pos_++];
+                tokens.push_back({TokenType::Identifier, field, line_});
             } else if (c == '.' && pos_ + 1 < source_.size() && isDigit(source_[pos_ + 1])) {
                 tokens.push_back(scanFloatFromDot());
             } else if (c == '.') {

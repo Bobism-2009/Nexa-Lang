@@ -23,7 +23,8 @@
 #              repeat and s[a:b] / xs[a:] (each one function, however often called), a string
 #              built from + and one printed from it, and try / catch / throw (NexaC's own errors, with the .value()
 #              calls above caught too), and 0.1.18's: a returned closure, 1e2 / 0b11 / 1_000, xs.count(f), xs + ys
-#              and +=, for (i, x in xs), Some(v) and one-statement match arms, and a throw arm -- is
+#              and +=, for (i, x in xs), Some(v) and one-statement match arms, a throw arm, a tuple returned and
+#              taken apart, and an enum printed by name -- is
 #              under 64KB, and prints
 #              exactly what the same program built without the slimming
 #              (NEXA_NO_SLIM=1) prints. It does not include std/gfx3d, so the
@@ -124,6 +125,8 @@ struct Item {
     qty: int = 1;
 }
 
+enum Mood { Calm; Busy; }
+
 enum Shape {
     Circle { r: float; };
     Box { w: int; h: int; };
@@ -144,6 +147,7 @@ fn checked(n: int): int {
     return match (n) { ..99 => n, _ => throw "too big: " + n };
 }
 fn adder(k: int): fn(int): int { return fn (x: int): int { return x + k; }; }
+fn ends(xs: []int): (int, int) { return (xs[0], xs[len(xs) - 1]); }
 fn first_long(words: []string): Option[string] {
     for (w in words) {
         if (w.len() > 1) { return Some(w); }
@@ -238,7 +242,8 @@ fn main() {
     let add = adder(sum);
     let more = bag + [0b11, 1_000];
     more += [(int)(1e2)];
-    for (i, x in more) { if (i == 0) { io.println(add(x), " ", more.count(fn (v) { return v > 2; })); } }
+    let (lo, hi) = ends(more);
+    for (i, x in more) { if (i == 0) { io.println(add(x), " ", more.count(fn (v) { return v > 2; }), " ", lo + hi, " ", Mood.Busy); } }
     try {
         io.println(checked(sum), " ", checked(sum * 100));
     } catch (e) {
@@ -599,7 +604,7 @@ fi
 # section headers were dropped and musl built -Oz; 3,712 with "relro": false),
 # 5,388 on arm64. The
 # everyday program cannot throw, so it links libc++abi without exceptions and
-# no unwinder: 97.4KB on x86-64 (it was 132.7KB), 99.1KB on arm64, with the
+# no unwinder: 97.5KB on x86-64 (it was 132.7KB), 99.3KB on arm64, with the
 # 0.1.18 additions (93.9KB / 96.4KB before them). Skipped
 # where the target is not installed or no clang here can build it.
 for T in x86_64-linux arm64-linux; do

@@ -53,7 +53,7 @@ expect_has() {
     esac
 }
 
-run_eq "a plain enum is still a number" \
+run_eq "a plain enum prints its name" \
 '#include <std/io>
 enum Color { Red; Green; }
 fn main(): int {
@@ -61,7 +61,58 @@ fn main(): int {
     io.println(c);
     if (c == Color.Green) { return 1; }
     return 0;
-}' "0"
+}' "Red"
+
+run_eq "the name everywhere text is made; (int) gives the number" \
+'#include <std/io>
+enum Color { Red; Green; Blue; }
+struct P { c: enum Color; }
+fn pick(n: int): enum Color { if (n > 0) { return Color.Green; } return Color.Red; }
+fn main(): int {
+    let c = Color.Blue;
+    io.print(c);
+    io.println(" ", (int)c, " c=", c);
+    io.println(f"[{c:>6}] {c} {(int)c:02}");
+    let p = P { c: Color.Green };
+    let s = "x" + pick(1) + p.c;
+    io.println(s, " ", pick(0));
+    return 0;
+}' "Blue 2 c=Blue
+[  Blue] Blue 02
+xGreenGreen Red"
+
+run_eq "lists and maps of enums print their names" \
+'#include <std/io>
+enum Color { Red; Green; }
+fn main(): int {
+    let xs = [Color.Red, Color.Green];
+    io.println(xs);
+    let m: map[string]enum Color = {"a": Color.Green};
+    io.println(m);
+    io.println("both: ", xs, " ", m);
+    return 0;
+}' '[Red, Green]
+{"a": Green}
+both: [Red, Green] {"a": Green}'
+
+# Only the enums a program prints carry a table of names.
+printf '%s\n' '#include <std/io>
+enum Color { Red; Green; }
+enum Size { Small; Big; }
+fn main(): int {
+    let c = Color.Green;
+    let s = Size.Big;
+    io.println(c);
+    if (s == Size.Big) { return 0; }
+    return 1;
+}' > "$WORK/names.nxa"
+if "$NEXAC" "$WORK/names.nxa" --source "$WORK/names.cpp" >/dev/null 2>&1; then
+    n=$(grep -c "__nexa_ename(" "$WORK/names.cpp")
+    if [ "$n" = "2" ] && ! grep -q '"Small"' "$WORK/names.cpp"; then ok "only a printed enum has names"
+    else bad "only a printed enum has names" "$n uses"; fi
+else
+    bad "only a printed enum has names" "did not compile"
+fi
 
 run_eq "one list holds every kind" \
 '#include <std/io>

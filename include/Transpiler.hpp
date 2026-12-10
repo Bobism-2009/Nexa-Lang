@@ -632,6 +632,9 @@ public:
         enumVariants_.clear();
         enumPayload_.clear();
         enumOrder_.clear();
+        enumNameUsed_.clear();
+        enumShown_.clear();
+        tupleShown_.clear();
         enumFirstVariant_.clear();
         privateDeclFile_.clear();
         structDefFile_.clear();
@@ -1112,6 +1115,8 @@ public:
                     out << "\n";
                 }
                 out << "};\n\n";
+                // Its names, if it is printed: filled in (or dropped) once the program is written.
+                out << kEnumNameMarker << nexaName << "]\n";
                 return;
             }
             out << "struct " << cppName << " {\n";
@@ -1356,6 +1361,8 @@ public:
                 structForward.insert(d);
             }
             emitStructNow(node);
+            // A tuple prints as (1, "a"), if it is printed: filled in (or dropped) at the end.
+            if (isTupleStructName(nexaTypeAppBase(name))) out << kTupleShowMarker << name << "]\n";
             structDone.insert(name);
             structStack.pop_back();
             structStackSet.erase(name);
@@ -2154,6 +2161,7 @@ public:
         {
             size_t at = src.find(kShowMarker);
             if (at != std::string::npos) src.replace(at, std::string(kShowMarker).size(), needShow_ ? kShowRuntime : "");
+            fillEnumNames(src);
         }
         // Own errors: every test of the error flag where a return or goto means what it says.
         if (ownErrors_ && (ownErrorsReject_ || !ownErrorsTextOk(src))) ownErrorsReject_ = true;
@@ -4631,9 +4639,9 @@ private:
                 if (isStructDeclType(rhsT)) {
                     auto fields = structFields_.find(structNameFromDecl(rhsT));
                     if (fields != structFields_.end()) {
-                        for (const std::string& f : n.paramNames) {
-                            auto it = fields->second.find(f);
-                            if (it != fields->second.end()) semDeclare(f, it->second);
+                        for (size_t i = 0; i < n.paramNames.size(); i++) {
+                            auto it = fields->second.find(n.paramNames[i]);
+                            if (it != fields->second.end()) semDeclare(destructLocal(n, i), it->second);
                         }
                     }
                 }
@@ -8219,7 +8227,19 @@ private:
                 std::string sn = s.value;
                 size_t br = sn.find('[');
                 if (br != std::string::npos) sn = sn.substr(0, br);
-                if (!isStructDeclType(rhsT) || structNameFromDecl(rhsT) != sn) {
+                if (isTupleStructName(sn)) {
+                    const std::string parts = sn.substr(5);
+                    std::string got = isStructDeclType(rhsT) ? structNameFromDecl(rhsT) : std::string();
+                    const size_t gb = got.find('[');
+                    if (gb != std::string::npos) got = got.substr(0, gb);
+                    if (!isTupleStructName(got)) {
+                        semError(s, "let (...) takes a tuple apart; this is " +
+                                        (rhsT.empty() ? std::string("not one") : withArticle(nexaTypeForMessage(rhsT))));
+                    }
+                    if (got != sn) {
+                        semError(s, "let (...) names " + parts + " parts; the tuple has " + got.substr(5));
+                    }
+                } else if (!isStructDeclType(rhsT) || structNameFromDecl(rhsT) != sn) {
                     if (isStructDeclType(rhsT)) {
                         semError(s, "this is a " + structNameFromDecl(rhsT) + ", not a " + sn);
                     }
@@ -8230,15 +8250,17 @@ private:
                 if (fields == structFields_.end()) {
                     semError(s, "Unknown struct type: " + applied);
                 }
-                for (const std::string& f : s.paramNames) {
+                for (size_t fi = 0; fi < s.paramNames.size(); fi++) {
+                    const std::string& f = s.paramNames[fi];
+                    const std::string& local = destructLocal(s, fi);
                     if (!fields->second.count(f)) {
                         semError(s, "Struct '" + applied + "' has no field '" + f + "'");
                     }
                     semCheckStructMemberPriv(s, applied, f);
-                    if (!nexaDeclStack_.empty() && nexaDeclStack_.back().count(f)) {
-                        semError(s, "Redeclaration of '" + f + "' in the same scope");
+                    if (!nexaDeclStack_.empty() && nexaDeclStack_.back().count(local)) {
+                        semError(s, "Redeclaration of '" + local + "' in the same scope");
                     }
-                    semDeclare(f, fields->second.at(f));
+                    semDeclare(local, fields->second.at(f));
                 }
                 break;
             }
@@ -9806,7 +9828,7 @@ private:
     // plain name, but a diagnostic quoting '[]struct:Point' is quoting a
     // spelling that appears nowhere in the program.
     static std::string nexaTypeForMessage(const std::string& t) {
-        std::string s = t;
+        std::string s = nexaTupleText(t);
         for (const char* tag : {"struct:", "enum:"}) {
             const size_t n = std::string(tag).size();
             size_t p;
@@ -10031,7 +10053,56 @@ private:
     // assignment, an argument, a return, a struct field -- that the type cannot hold. It
     // used to wrap without a word (let b: short = 70000 was 4464). A hex or octal literal that fits
     // the unsigned type of the same width is a bit pattern (0xFFFFFFFF in an int) and stays.
+    // The parts of a tuple type, struct:__tup2[int,string] -> int, string; empty for any other type.
+    static std::vector<std::string> tupleParts(const std::string& t) {
+        std::vector<std::string> parts;
+        if (!isStructDeclType(t)) return parts;
+        const std::string name = structNameFromDecl(t);
+        const size_t br = name.find('[');
+        if (br == std::string::npos || !isTupleStructName(name.substr(0, br)) || name.back() != ']') return parts;
+        int depth = 0;
+        std::string cur;
+        for (size_t i = br + 1; i + 1 < name.size(); i++) {
+            const char c = name[i];
+            if (c == '[') depth++;
+            else if (c == ']') depth--;
+            if (c == ',' && !depth) { parts.push_back(cur); cur.clear(); continue; }
+            cur += c;
+        }
+        parts.push_back(cur);
+        return parts;
+    }
+    // A tuple written where a tuple type is wanted, part by part: (1, 2) where
+    // (int, string) goes says which part is wrong, before C++ would.
+    void semCheckTupleFits(const AstNode& e, const std::string& want, const std::string& place) {
+        if (e.type != AstNode::Type::ExprStructLit || !isTupleStructName(e.value)) return;
+        const std::vector<std::string> parts = tupleParts(want);
+        if (parts.empty()) return;
+        if (parts.size() != e.children.size()) {
+            semError(e, place + " has " + std::to_string(e.children.size()) + " parts, and " +
+                            nexaTypeForMessage(want) + " has " + std::to_string(parts.size()));
+        }
+        for (size_t i = 0; i < parts.size(); i++) {
+            const AstNode& c = e.children[i];
+            const std::string what = "part " + std::to_string(i + 1) + " of " + place;
+            if (c.type == AstNode::Type::ExprStructLit && isTupleStructName(c.value)) {
+                semCheckTupleFits(c, parts[i], what);
+                continue;
+            }
+            const std::string got = inferExprNexaType(c);
+            const std::string gc = semCategoryOfType(got), wc = semCategoryOfType(parts[i]);
+            const bool num = (gc == "int" || gc == "float") && (wc == "int" || wc == "float");
+            const bool known = gc == "string" || gc == "bool" || gc == "char" || gc == "int" || gc == "float";
+            const bool wknown = wc == "string" || wc == "bool" || wc == "char" || wc == "int" || wc == "float";
+            if (known && wknown && gc != wc && !num && !(gc == "int" && wc == "char") && !semMaybeForeign(c)) {
+                semError(c, what + " is " + withArticle(nexaTypeForMessage(got)) + ", and " + nexaTypeForMessage(want) +
+                                " has " + withArticle(nexaTypeForMessage(parts[i])) + " there");
+            }
+            semCheckIntLiteralFits(c, parts[i], what);
+        }
+    }
     void semCheckIntLiteralFits(const AstNode& e, std::string t, const std::string& place) {
+        semCheckTupleFits(e, t, place);
         if (e.type != AstNode::Type::ExprIntLiteral || t.empty()) return;
         const NexaIntRange r = nexaIntTypeRange(t);
         if (!r.valid) return;
@@ -10086,6 +10157,14 @@ private:
     // what reached clang instead was a C++ error about the printing code.
     std::string semNoPrintedForm(const std::string& t) const {
         if (t.empty()) return std::string();
+        const std::vector<std::string> parts = tupleParts(t);
+        if (!parts.empty()) {
+            for (const std::string& p : parts) {
+                const std::string why = semNoPrintedForm(p);
+                if (!why.empty()) return why;
+            }
+            return std::string();
+        }
         if (isStructDeclType(t)) return "a " + structNameFromDecl(t) + " struct has no printed form -- print its fields";
         if (nexaIsResultType(t)) return "a Result has no printed form -- print r.value() or r.error() (r.ok() says which)";
         if (t.rfind("enum:", 0) == 0) {
@@ -10247,6 +10326,13 @@ private:
 
     static bool isStructDeclType(const std::string& declType) {
         return declType.size() >= 7 && declType.compare(0, 7, "struct:") == 0;
+    }
+    // The name a destructure gives field i: let (a, b) = t names _0 a; let P { x } = p names x x.
+    static const std::string& destructLocal(const AstNode& n, size_t i) {
+        return i < n.paramTypes.size() ? n.paramTypes[i] : n.paramNames[i];
+    }
+    static bool isTupleStructName(const std::string& s) {
+        return s.size() > 5 && s.compare(0, 5, "__tup") == 0 && s[5] >= '0' && s[5] <= '9';
     }
     static bool isEnumDeclType(const std::string& declType) {
         return declType.size() >= 5 && declType.compare(0, 5, "enum:") == 0;
@@ -10600,6 +10686,94 @@ template <class __I> inline const char& __nexa_ix(const std::string& __s, __I __
     }
 
     static constexpr const char* kShowMarker = "// [nexa:show]";
+    // A plain enum prints as its case's name. Each enum printed anywhere gets
+    // __nexa_ename(v), its names in a table, right after the enum; one never
+    // printed gets nothing.
+    static constexpr const char* kEnumNameMarker = "// [nexa:ename:";
+    mutable std::set<std::string> enumNameUsed_;
+    mutable std::set<std::string> enumShown_;  // inside a printed list or map
+    std::string enumNameText(const std::string& ntype, const std::string& expr) const {
+        enumNameUsed_.insert(enumNameFromDecl(ntype));
+        return "__nexa_ename(" + expr + ")";
+    }
+    static constexpr const char* kTupleShowMarker = "// [nexa:tshow:";
+    mutable std::set<std::string> tupleShown_;
+    // The enums inside a list or map that is printed: [Color.Red] is [Red]. And the
+    // tuples, printed as (1, "a").
+    void markShownEnums(const std::string& t) const {
+        for (size_t p = 0; (p = t.find("struct:__tup", p)) != std::string::npos;) {
+            p += 7;
+            size_t q = p;
+            int depth = 0;
+            for (; q < t.size(); q++) {
+                const char c = t[q];
+                if (c == '[') depth++;
+                else if (c == ']') { if (--depth == 0) { q++; break; } }
+                else if ((c == ',' || c == ' ') && !depth) break;
+            }
+            tupleShown_.insert(t.substr(p, q - p));
+        }
+        size_t p = 0;
+        while ((p = t.find("enum:", p)) != std::string::npos) {
+            p += 5;
+            size_t q = p;
+            int depth = 0;
+            for (; q < t.size(); q++) {
+                const char c = t[q];
+                if (c == '[') depth++;
+                else if (c == ']') { if (!depth) break; depth--; }
+                else if ((c == ',' || c == ' ') && !depth) break;
+            }
+            enumNameUsed_.insert(t.substr(p, q - p));
+            enumShown_.insert(t.substr(p, q - p));
+            p = q;
+        }
+    }
+    void fillEnumNames(std::string& src) const {
+        size_t at = 0;
+        while ((at = src.find(kEnumNameMarker, at)) != std::string::npos) {
+            const size_t nameAt = at + std::string(kEnumNameMarker).size();
+            const size_t end = src.find("]\n", nameAt);
+            if (end == std::string::npos) break;
+            const std::string name = src.substr(nameAt, end - nameAt);
+            std::string def;
+            auto cppIt = enumCppNames_.find(name);
+            auto ordIt = enumOrder_.find(name);
+            if (enumNameUsed_.count(name) && cppIt != enumCppNames_.end() && ordIt != enumOrder_.end()) {
+                const std::string& cpp = cppIt->second;
+                def = "[[maybe_unused]] static const char* __nexa_ename(" + cpp + " __v) { static const char* const __n[] = {";
+                for (size_t i = 0; i < ordIt->second.size(); i++) {
+                    if (i) def += ", ";
+                    def += "\"" + ordIt->second[i] + "\"";
+                }
+                def += "}; const unsigned __t = (unsigned)static_cast<int>(__v); return __t < " +
+                       std::to_string(ordIt->second.size()) + "u ? __n[__t] : \"?\"; }\n";
+                if (needShow_ && enumShown_.count(name)) def += "[[maybe_unused]] static std::string __nexa_show(" + cpp + " __v) { return __nexa_ename(__v); }\n";
+            }
+            src.replace(at, end + 2 - at, def);
+            at += def.size();
+        }
+        at = 0;
+        while ((at = src.find(kTupleShowMarker, at)) != std::string::npos) {
+            const size_t nameAt = at + std::string(kTupleShowMarker).size();
+            // The name ends in its own ']': the marker's is the one before the newline.
+            const size_t end = src.find("]\n", nameAt);
+            if (end == std::string::npos) break;
+            const std::string name = src.substr(nameAt, end - nameAt);
+            std::string def;
+            auto cppIt = structCppNames_.find(name);
+            if (needShow_ && tupleShown_.count(name) && cppIt != structCppNames_.end()) {
+                const size_t n = tupleParts("struct:" + name).size();
+                def = "[[maybe_unused]] static std::string __nexa_show(const " + cppIt->second + "& __v) { return std::string(\"(\")";
+                for (size_t i = 0; i < n; i++) {
+                    def += std::string(i ? " + \", \"" : "") + " + __nexa_show(__v._" + std::to_string(i) + ")";
+                }
+                def += " + \")\"; }\n";
+            }
+            src.replace(at, end + 2 - at, def);
+            at += def.size();
+        }
+    }
     // Option.value() on None: an exception a try/catch can catch when the program has
     // one; otherwise say so and stop, as Result.value() on an error does.
     // xs.sort() / xs.sort_desc(), in place: an introsort, one copy per element type.
@@ -11083,8 +11257,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             return;
         }
         std::string ntype = inferExprNexaType(arg);
-        if (nexaIsSliceType(ntype) || nexaIsMapType(ntype)) {
+        if (nexaIsSliceType(ntype) || nexaIsMapType(ntype) || !tupleParts(ntype).empty()) {
             needShow_ = true;
+            markShownEnums(ntype);
             out << indent << "fputs(__nexa_show(" << emitExpr(arg, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool)
                 << ").c_str(), " << stream << ");\n";
             if (newline) out << indent << "fputc('\\n', " << stream << ");\n";
@@ -11098,6 +11273,13 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         bool exprIsPtr = isPointerType(ntype) || ntype == "null";
         bool isNexaEnum = !ntype.empty() && ntype.size() >= 5 && ntype.compare(0, 5, "enum:") == 0;
         std::string expr = emitExpr(arg, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool);
+        if (isNexaEnum && !foreign && !enumHasPayload(enumNameFromDecl(ntype))) {
+            // One call a line, as the printf of its number was: puts for a line to stdout.
+            if (newline && stream == "stdout") out << indent << "puts(" << enumNameText(ntype, expr) << ");\n";
+            else out << indent << "fputs(" << enumNameText(ntype, expr) << ", " << stream << ");"
+                     << (newline ? " fputc('\\n', " + stream + ");" : std::string()) << "\n";
+            return;
+        }
         if (foreign) expr = "__nexa_text(" + expr + ")";
         else expr = wrapExprForPrintf(arg, expr, varMap, varIsEnum);
         if (exprIsStr) {
@@ -11386,7 +11568,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                         " -- a format is [[fill]align][+][0][width][,][.digits][type], see SYNTAX/Core.txt (F-STRINGS)");
         }
         std::string t = inferExprNexaType(e.children[0]);
-        const std::string kind = fmtKind(t);
+        const std::string kind = (isEnumDeclType(t) && !enumHasPayload(enumNameFromDecl(t))) ? "text" : fmtKind(t);
         if (isStructDeclType(t)) t = structNameFromDecl(t);
         if (kind.empty()) {
             semError(e, what + " is for numbers, strings, chars and bools, not " + (t.empty() ? "this value" : t));
@@ -11415,7 +11597,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         FmtSpec f;
         parseFmtSpec(e.children[1].value, f);
         const std::string t = inferExprNexaType(e.children[0]);
-        const std::string kind = fmtKind(t);
+        const std::string kind = (isEnumDeclType(t) && !enumHasPayload(enumNameFromDecl(t))) ? "text" : fmtKind(t);
         char align = f.align;
         std::string fill = f.fill.empty() ? std::string(" ") : f.fill;
         if (f.zero) {
@@ -11432,6 +11614,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             std::string v;
             if (t == "char") v = "std::string(1, static_cast<char>(" + R + "))";
             else if (t == "bool") v = "std::string((" + R + ") ? \"true\" : \"false\")";
+            else if (isEnumDeclType(t)) v = "std::string(" + enumNameText(t, R) + ")";
             else v = "std::string(" + R + ")";
             return "__nexa_fmt_s(" + v + ", " + pad + ", " + w + ", " + std::to_string(f.prec) + ")";
         }
@@ -11967,13 +12150,17 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     << emitExpr(child.children[0], varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool)
                     << ";\n";
                 auto fields = structFields_.find(applied);
-                for (const std::string& f : child.paramNames) {
+                // A tuple's parts are moved out of it: it is a temporary no one else sees.
+                const bool tuple = isTupleStructName(child.value);
+                for (size_t fi = 0; fi < child.paramNames.size(); fi++) {
+                    const std::string& field = child.paramNames[fi];
+                    const std::string& f = destructLocal(child, fi);
                     std::string vname = preserveNames_ ? preservedVarName(f, varMap)
                                                       : ("__nexa_var_" + std::to_string(varIdx++));
-                    std::string ft = (fields != structFields_.end() && fields->second.count(f))
-                        ? fields->second.at(f) : std::string("int");
-                    out << indent << nexaTypeToCpp(ft) << " " << vname << " = " << tmp << "."
-                        << f << ";\n";
+                    std::string ft = (fields != structFields_.end() && fields->second.count(field))
+                        ? fields->second.at(field) : std::string("int");
+                    out << indent << nexaTypeToCpp(ft) << " " << vname << " = "
+                        << (tuple ? "std::move(" + tmp + "." + field + ")" : tmp + "." + field) << ";\n";
                     varMap[f] = vname;
                     varIsString[f] = (ft == "string");
                     varIsFloat[f] = nexaIsFloatType(ft);
@@ -12324,11 +12511,14 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 for (const AstNode& a : child.children) {
                     const std::string t = inferExprNexaType(a);
                     const std::string e = emitExpr(a, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool);
-                    if (nexaIsSliceType(t) || nexaIsMapType(t)) {
+                    if (nexaIsSliceType(t) || nexaIsMapType(t) || !tupleParts(t).empty()) {
                         needShow_ = true;
+                        markShownEnums(t);
                         line += " + __nexa_show(" + e + ")";
                     } else if (t == "json") {
                         line += " + (" + e + ").stringify()";
+                    } else if (isEnumDeclType(t) && !enumHasPayload(enumNameFromDecl(t))) {
+                        line += " + " + enumNameText(t, e);
                     } else if (isEnumDeclType(t)) {
                         line += " + std::to_string(" + enumPrintfCast(t, e) + ")";
                     } else {
@@ -12355,8 +12545,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     bool isF = nexaIsFloatType(ntype);
                     bool isC = (ntype == "char");
                     bool isNexaEnum = !ntype.empty() && ntype.size() >= 5 && ntype.compare(0, 5, "enum:") == 0;
-                    if (nexaIsSliceType(ntype) || nexaIsMapType(ntype)) {
+                    if (nexaIsSliceType(ntype) || nexaIsMapType(ntype) || !tupleParts(ntype).empty()) {
                         needShow_ = true;
+                        markShownEnums(ntype);
                         out << indent << "puts(__nexa_show(" << v << ").c_str());\n";
                     } else if (isStr) {
                         out << indent << "fwrite(" << v << ".data(), 1, " << v << ".size(), stdout); fputc('\\n', stdout);\n";
@@ -12368,6 +12559,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                         out << indent << "fputs(" << v << " ? \"true\\n\" : \"false\\n\", stdout);\n";
                     } else if (nexaIsNumericIntType(ntype)) {
                         emitIntegerPrintf(out, indent, ntype, v, true);
+                    } else if (isNexaEnum && !enumHasPayload(enumNameFromDecl(ntype))) {
+                        out << indent << "puts(" << enumNameText(ntype, v) << ");\n";
                     } else {
                         std::string arg = isNexaEnum ? enumPrintfCast(ntype, v) : v;
                         out << indent << "printf(\"%d\\n\", " << arg << ");\n";
@@ -12397,6 +12590,8 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                         out << indent << "fputs(" << v << " ? \"true\" : \"false\", stdout);\n";
                     } else if (nexaIsNumericIntType(ntype)) {
                         emitIntegerPrintf(out, indent, ntype, v, false);
+                    } else if (isNexaEnum && !enumHasPayload(enumNameFromDecl(ntype))) {
+                        out << indent << "fputs(" << enumNameText(ntype, v) << ", stdout);\n";
                     } else {
                         std::string arg = isNexaEnum ? enumPrintfCast(ntype, v) : v;
                         out << indent << "printf(\"%d\", " << arg << ");\n";
@@ -17228,9 +17423,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         if (exprIsFloat(child, varIsFloat) || nexaIsFloatType(inferExprNexaType(child))) return "__nexa_sv_g(" + E() + ")";
         if (exprIsChar(child, varIsChar)) return "__nexa_sv_c(" + E() + ")";
         if (exprIsBool(child, varIsBool)) return "((" + E() + ") ? \"true\" : \"false\")";
-        // A plain enum is its number, as io.println(c) prints it (C++'s enum class has no
-        // conversion of its own); one with fields is refused before here.
-        if (inferExprNexaType(child).rfind("enum:", 0) == 0) return "__nexa_sv_n(static_cast<int>(" + E() + "))";
+        // A plain enum is its case's name, as io.println(c) prints it; one with fields is
+        // refused before here.
+        if (inferExprNexaType(child).rfind("enum:", 0) == 0) return enumNameText(inferExprNexaType(child), E());
         return "__nexa_sv_n(" + E() + ")";
     }
 
@@ -17289,7 +17484,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             return "std::string(" + v + " ? \"true\" : \"false\")";
         }
         if (inferExprNexaType(child).rfind("enum:", 0) == 0) {
-            return "std::to_string(static_cast<int>(" + emitExpr(child, varMap, pStr, pFl, pCh, pBo) + "))";
+            return "std::string(" + enumNameText(inferExprNexaType(child), emitExpr(child, varMap, pStr, pFl, pCh, pBo)) + ")";
         }
         return "std::to_string(" + emitExpr(child, varMap, pStr, pFl, pCh, pBo) + ")";
     }

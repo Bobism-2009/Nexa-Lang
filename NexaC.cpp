@@ -4837,7 +4837,7 @@ int main(int argc, char* argv[]) {
             std::remove(cppPath.c_str());
             if (runAfterBuild && !debugBuild && !exePath.empty()) std::remove(exePath.c_str());
         }
-        std::cerr << "[Nexa] Error: " << e.what() << "\n";
+        std::cerr << "[Nexa] Error: " << nexa::nexaTupleText(e.what()) << "\n";
         return 1;
     }
 }

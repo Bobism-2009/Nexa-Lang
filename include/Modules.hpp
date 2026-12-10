@@ -378,6 +378,9 @@ public:
     // Some file names the built-in Option[T] (and declares no Option of its own), so
     // the program gets enum Option[T] { Some { value: T; }; None; }.
     bool builtinOption = false;
+    // The tuples the program writes, by how many parts: (int, string) is 2. Each
+    // gets struct __tupN[A0, ...] { _0: A0; ... }, made once for every file.
+    std::set<size_t> tupleArities;
 
     // Every module the program included, by path. --target checks the std/
     // ones against what the target package says it can support.

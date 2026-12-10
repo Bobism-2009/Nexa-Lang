@@ -69,6 +69,7 @@ ARGUMENT TYPES
        A slice or map prints as its elements, text quoted and collections nested:
        io.println(xs) -> [1, 2, 3]   io.println(names) -> ["ada", "alan"]
        io.println(m) -> {"a": 1, "b": 2}. A struct has no printed form: print its fields.
+       A tuple prints as (1, "a"). A plain enum prints as its case's name: Red.
        Pure int/float + without string stays numeric (arithmetic).
        f-strings put values in text and format them: io.println(f"{name}: {score:.1}");
        see SYNTAX/Core.txt (F-STRINGS).

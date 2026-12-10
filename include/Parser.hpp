@@ -259,6 +259,32 @@ inline std::string nexaMakeResultType(const std::string& inner) {
     return "Result[" + inner + "]";
 }
 
+// A tuple's struct as it is written: struct:__tup2[int,string] (or __tup2[int,string])
+// is (int, string). Text with no tuple in it is unchanged.
+inline std::string nexaTupleText(std::string s) {
+    size_t at;
+    while ((at = s.find("__tup")) != std::string::npos) {
+        size_t start = at;
+        if (start >= 7 && s.compare(start - 7, 7, "struct:") == 0) start -= 7;
+        size_t i = at + 5;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') i++;
+        if (i == at + 5 || i >= s.size() || s[i] != '[') break;
+        std::string inner;
+        int depth = 0;
+        size_t j = i + 1;
+        for (; j < s.size(); j++) {
+            const char c = s[j];
+            if (c == '[') depth++;
+            else if (c == ']') { if (!depth) break; depth--; }
+            if (c == ',' && !depth) { inner += ", "; continue; }
+            inner += c;
+        }
+        if (j >= s.size()) break;
+        s.replace(start, j + 1 - start, "(" + inner + ")");
+    }
+    return s;
+}
+
 // Slot[int] / Option[int] → Slot / Option. A name with no '[' is unchanged.
 inline std::string nexaTypeAppBase(const std::string& name) {
     size_t br = name.find('[');
@@ -350,6 +376,27 @@ public:
     // program that never names it is unchanged. Some(x) stays a call when the file has
     // a fn Some, and None stays a name when the file declares one.
     static constexpr const char* kBuiltinOption = "enum Option[T] { Some { value: T; }; None; }";
+    // The struct behind a tuple of n parts, noted so the program gets it.
+    std::string tupleStructName(size_t n) {
+        modules_.tupleArities.insert(n);
+        return "__tup" + std::to_string(n);
+    }
+    // struct __tup2[A0, A1] { _0: A0; _1: A1; }, parsed as the program's own.
+    AstNode parseTupleStruct(size_t n) {
+        std::string src = "struct __tup" + std::to_string(n) + "[";
+        for (size_t i = 0; i < n; i++) src += (i ? ", A" : "A") + std::to_string(i);
+        src += "] {";
+        for (size_t i = 0; i < n; i++) src += " _" + std::to_string(i) + ": A" + std::to_string(i) + ";";
+        src += " }";
+        std::vector<Token> saved = std::move(tokens_);
+        const size_t savedPos = pos_;
+        tokens_ = Lexer(src).tokenize();
+        pos_ = 0;
+        AstNode node = parseStruct();
+        tokens_ = std::move(saved);
+        pos_ = savedPos;
+        return node;
+    }
     void noteBuiltinOption() {
         bool named = false, own = false, fnSome = false, nameNone = false;
         for (size_t i = 0; i < tokens_.size(); i++) {
@@ -415,6 +462,11 @@ public:
                     }
                 }
                 if (!declared) ast.insert(ast.begin(), parseBuiltinOption());
+            }
+            if (filePrefix_.empty() && !modules_.tupleArities.empty()) {
+                std::vector<AstNode> tuples;
+                for (size_t n : modules_.tupleArities) tuples.push_back(parseTupleStruct(n));
+                ast.insert(ast.begin(), std::make_move_iterator(tuples.begin()), std::make_move_iterator(tuples.end()));
             }
             // A shape may be named before it is written. Those uses parsed as
             // struct:Name; now that every shape is known, they become shape:Name.
@@ -1043,6 +1095,27 @@ private:
                 throw std::runtime_error("Expected ']' in []T at line " + std::to_string(peek().line));
             }
             return "[]" + parseTypeName();
+        }
+        // A tuple: (int, string) is struct __tup2[int,string].
+        if (peek().type == TokenType::LParen) {
+            const size_t line = peek().line;
+            advance();
+            std::vector<std::string> parts;
+            if (peek().type != TokenType::RParen) {
+                for (;;) {
+                    parts.push_back(parseTypeName());
+                    if (!match(TokenType::Comma) || peek().type == TokenType::RParen) break;
+                }
+            }
+            if (!match(TokenType::RParen)) {
+                throw std::runtime_error("Expected ')' after the tuple's types at line " + std::to_string(peek().line));
+            }
+            if (parts.size() < 2) {
+                throw std::runtime_error("A tuple has two or more parts, like (int, string) at line " + std::to_string(line));
+            }
+            std::string s = "struct:" + tupleStructName(parts.size()) + "[";
+            for (size_t i = 0; i < parts.size(); i++) s += (i ? "," : "") + parts[i];
+            return s + "]";
         }
         if (match(TokenType::Enum)) {
             const Token& t = peek();
@@ -2337,7 +2410,9 @@ private:
             // statements in this list? No -- they are declarations, not locals.
             // Loop vars and lets use bare names in the same file's body.
             if (s.type == AstNode::Type::LetDestructure) {
-                for (const std::string& f : s.paramNames) locals.insert(f);
+                for (size_t i = 0; i < s.paramNames.size(); i++) {
+                    locals.insert(i < s.paramTypes.size() ? s.paramTypes[i] : s.paramNames[i]);
+                }
             }
         }
     }
@@ -5526,6 +5601,20 @@ private:
             // Use the full top-level (parseTernary) so parenthesized boolean expressions
             // such as (a && b) and (flag ? "a" : "b") parse in arithmetic contexts.
             AstNode e = parseTernary();
+            if (peek().type == TokenType::Comma) {
+                // (a, b): a tuple, the struct literal __tup2 { _0: a, _1: b }.
+                AstNode tup{AstNode::Type::ExprStructLit, "", {}};
+                tup.children.push_back(std::move(e));
+                while (match(TokenType::Comma) && peek().type != TokenType::RParen) {
+                    tup.children.push_back(parseTernary());
+                }
+                if (!match(TokenType::RParen)) {
+                    throw std::runtime_error("Expected ')' after the tuple at line " + std::to_string(peek().line));
+                }
+                tup.value = tupleStructName(tup.children.size());
+                for (size_t i = 0; i < tup.children.size(); i++) tup.paramNames.push_back("_" + std::to_string(i));
+                return parsePostfixCalls(std::move(tup));
+            }
             if (!match(TokenType::RParen)) {
                 throw std::runtime_error("Expected ')' at line " + std::to_string(peek().line));
             }
@@ -8494,6 +8583,51 @@ private:
         return node;
     }
 
+    // let (a, b) = t; takes a tuple apart. _ skips a part. The node is a
+    // LetDestructure of __tupN: paramNames are the fields, paramTypes the names given.
+    AstNode parseLetTuple(size_t line) {
+        advance();  // (
+        AstNode node{AstNode::Type::LetDestructure, "", {}};
+        node.line = line;
+        node.srcFile = currentFilePath_;
+        std::set<std::string> seen;
+        size_t n = 0;
+        for (;;) {
+            const Token& t = peek();
+            if (t.type != TokenType::Identifier) {
+                throw std::runtime_error("Expected a name in let (...) at line " + std::to_string(t.line));
+            }
+            if (t.value != "_") {
+                if (!seen.insert(t.value).second) {
+                    throw std::runtime_error("'" + t.value + "' is named twice in let (...) at line " + std::to_string(t.line));
+                }
+                node.paramNames.push_back("_" + std::to_string(n));
+                node.paramTypes.push_back(t.value);
+            }
+            advance();
+            n++;
+            if (!match(TokenType::Comma) || peek().type == TokenType::RParen) break;
+        }
+        if (!match(TokenType::RParen)) {
+            throw std::runtime_error("Expected ')' after the names at line " + std::to_string(peek().line));
+        }
+        if (n < 2) {
+            throw std::runtime_error("let (...) takes a tuple apart: it names two or more parts at line " + std::to_string(line));
+        }
+        if (node.paramNames.empty()) {
+            throw std::runtime_error("let (...) names no part: every name is _ at line " + std::to_string(line));
+        }
+        node.value = tupleStructName(n);
+        if (!match(TokenType::Assign)) {
+            throw std::runtime_error("Expected '=' after let (...) at line " + std::to_string(peek().line));
+        }
+        node.children.push_back(parseValueExpr());
+        if (!match(TokenType::Semicolon)) {
+            throw std::runtime_error("Expected ';' at line " + std::to_string(peek().line));
+        }
+        return node;
+    }
+
     AstNode parseVariable() {
         size_t line = peek().line;
         if (!match(TokenType::Let)) {
@@ -8502,6 +8636,9 @@ private:
         bool isConstVar = match(TokenType::Const);
         if (!isConstVar && looksLikeDestructure()) {
             return parseLetDestructure(line);
+        }
+        if (!isConstVar && peek().type == TokenType::LParen) {
+            return parseLetTuple(line);
         }
         const Token& nameTok = peek();
         if (nameTok.type != TokenType::Identifier) {

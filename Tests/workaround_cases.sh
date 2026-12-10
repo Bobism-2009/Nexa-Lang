@@ -153,9 +153,9 @@ err_prog 'a binary literal takes only 0 and 1' "takes only the digits 0 and 1" <
 fn main() { io.println(0b102); }
 EOF
 
-run_prog 'an enum joins text as the number io.println prints' '1
-1 is 1
-c=0' <<'EOF'
+run_prog 'an enum joins text as the name io.println prints' 'Green
+Green is Green
+c=Red' <<'EOF'
 #include <std/io>
 enum Color { Red; Green; }
 fn main() {

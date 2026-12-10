@@ -88,6 +88,34 @@ STRUCTS
     let p: *Point = &pts[0];
     Value-initialized (fields zeroed / empty string). No initializer list.
 
+TUPLES
+  A few values together, with no struct to write: a function that gives back
+  two things, a list of pairs.
+
+    fn bounds(xs: []int): (int, int) {
+        return (xs[0], xs[len(xs) - 1]);
+    }
+    let (lo, hi) = bounds(xs);        // takes it apart: two new names
+    let (name, _, age) = row();       // _ skips a part
+    let t = bounds(xs);
+    io.println(t.0 + t.1);            // a part by its place, from 0
+    t.0 = 5;
+
+  (int, string)       - the type: two or more types in parentheses. It goes
+                        wherever a type goes: a return, a let, a parameter, a
+                        field, [](string, int), map[string](int, int).
+  (a, b)              - the value. (x) alone is still just x in parentheses.
+  let (a, b) = t;     - names every part, in order; _ for a part not wanted. The
+                        number of names is the number of parts.
+  t.0, t.1, t.0.1     - a part, and a part of a part.
+  t == u, t != u      - every part, in order.
+  io.println(t)       - (1, "a"): text quoted, as in a list.
+
+  A part that does not fit is named: in fn f(): (int, string) { return (1, 2); }
+  "part 2 of the return value is an int, and (int, string) has a string there".
+  A tuple is a struct underneath, so it costs what that struct would; a program
+  that writes no tuple is unchanged.
+
 SHAPES
   shape Drawable {
     fn draw();
@@ -163,6 +191,9 @@ ENUMS
   - Variants in expressions:    Name.VariantB
   - Uninitialized:              let x: enum Name;   // first variant in the enum body
   - switch: only enum cases together (case Name.A:) or only int or only string — do not mix
+  - A plain enum prints as its case's name: io.println(c), f"{c}", "c=" + c and a
+    list of them ([Red, Green]) all give Red, not a number. (int)c is the number:
+    the first case is 0. Only an enum the program prints carries its names.
   - A variant may hold fields. One value is one variant, so a list can hold
     several kinds:
       enum Event {
