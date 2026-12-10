@@ -1463,6 +1463,9 @@ public:
             for (const MethodTypeSpec& sp : methodTypeSpecs_) {
                 AstNode rewritten = *sp.method;
                 substTypeTree(rewritten, sp.subst);
+                EnumWantsGuard wants(enumMemberApplied_);
+                carryCopyTables(*sp.method, rewritten, sp.subst, wants);
+                if (!genericEnums_.empty()) noteEnumWants(rewritten, "", wants);
                 bool voidFn = false;
                 std::string retCpp = structMethodReturnCpp(rewritten, &voidFn);
                 const std::string& structCpp = structCppNames_.at(sp.structName);
@@ -1521,10 +1524,13 @@ public:
                 }
                 for (size_t spi = 0; spi < specCount; ++spi) {
                 AstNode rewritten;
+                EnumWantsGuard wants(enumMemberApplied_);
                 const AstNode* emitPtr = &node;
                 if (shapeSpecs && !(*shapeSpecs)[spi].subst.empty()) {
                     rewritten = node;
                     substTypeTree(rewritten, (*shapeSpecs)[spi].subst);
+                    carryCopyTables(node, rewritten, (*shapeSpecs)[spi].subst, wants);
+                    if (!genericEnums_.empty()) noteEnumWants(rewritten, "", wants);
                     auto by = paramByRef_.find(&node);
                     if (by != paramByRef_.end()) paramByRef_[&rewritten] = by->second;
                     emitPtr = &rewritten;
@@ -1928,6 +1934,9 @@ public:
             for (const MethodTypeSpec& sp : methodTypeSpecs_) {
                 AstNode rewritten = *sp.method;
                 substTypeTree(rewritten, sp.subst);
+                EnumWantsGuard wants(enumMemberApplied_);
+                carryCopyTables(*sp.method, rewritten, sp.subst, wants);
+                if (!genericEnums_.empty()) noteEnumWants(rewritten, "", wants);
                 bool voidFn = false;
                 std::string retCpp = structMethodReturnCpp(rewritten, &voidFn);
                 bool hasValRet = false, hasVoidRet = false;
@@ -4079,6 +4088,78 @@ private:
         for (AstNode& c : n.children) substTypeTree(c, b);
         for (AstNode& d : n.paramDefaults) substTypeTree(d, b);
     }
+    // A copy of a function that names a type is made while it is emitted, with T
+    // written in. What the walks before emitting recorded per node -- the struct or
+    // enum a literal makes, the type an empty [] was written for, the literals that
+    // take their elements by reference -- was recorded for the function's own nodes,
+    // so each entry is carried to the copy's node, with T written in too
+    // (carryCopyTables), and erased with the copy.
+    //
+    // A bare None (Option.None) there takes its Option from the copy: return None in
+    // fn f[T](): Option[T], or let o: Option[T] = None (noteEnumWants).
+    struct EnumWantsGuard {
+        std::map<const AstNode*, std::string>& applied;
+        std::vector<const AstNode*> added;
+        std::vector<std::pair<std::map<const AstNode*, std::string>*, const AstNode*>> strs;
+        std::vector<std::pair<std::set<const AstNode*>*, const AstNode*>> sets;
+        explicit EnumWantsGuard(std::map<const AstNode*, std::string>& a) : applied(a) {}
+        ~EnumWantsGuard() {
+            for (const AstNode* n : added) applied.erase(n);
+            for (auto& s : strs) s.first->erase(s.second);
+            for (auto& s : sets) s.first->erase(s.second);
+        }
+    };
+    void carryCopyTables(const AstNode& from, const AstNode& to, const std::map<std::string, std::string>& subst,
+                         EnumWantsGuard& g) const {
+        auto& self = const_cast<Transpiler&>(*this);
+        for (std::map<const AstNode*, std::string>* m :
+             {&structLitApplied_, &enumLitApplied_, &enumMemberApplied_, &self.emptySliceType_}) {
+            if (m->empty()) continue;
+            auto it = m->find(&from);
+            if (it == m->end() || m->count(&to)) continue;
+            std::string v = it->second;
+            if (v.find("typevar:") != std::string::npos) substTypeStr(v, subst);
+            (*m)[&to] = std::move(v);
+            g.strs.push_back({m, &to});
+        }
+        for (std::set<const AstNode*>* s : {&self.lambdaRefOk_, &self.ownErrLambdas_, &self.valueCalls_, &self.throwingDefers_}) {
+            if (s->empty() || !s->count(&from) || s->count(&to)) continue;
+            s->insert(&to);
+            g.sets.push_back({s, &to});
+        }
+        for (size_t i = 0; i < from.children.size() && i < to.children.size(); i++) {
+            carryCopyTables(from.children[i], to.children[i], subst, g);
+        }
+        for (size_t i = 0; i < from.paramDefaults.size() && i < to.paramDefaults.size(); i++) {
+            carryCopyTables(from.paramDefaults[i], to.paramDefaults[i], subst, g);
+        }
+    }
+    void noteEnumWant(const AstNode& e, const std::string& want, EnumWantsGuard& g) const {
+        if (e.type == AstNode::Type::ExprArrayLiteral && nexaIsSliceType(want)) {
+            for (const AstNode& c : e.children) noteEnumWant(c, nexaSliceElem(want), g);
+            return;
+        }
+        if (e.type != AstNode::Type::ExprMember || e.children.empty() ||
+            e.children[0].type != AstNode::Type::ExprVarRef || !isEnumDeclType(want)) return;
+        const std::string& base = e.children[0].value;
+        if (!genericEnums_.count(base)) return;
+        const std::string en = enumNameFromDecl(want);
+        if (nexaTypeAppBase(en) != base || en.find('[') == std::string::npos || en.find("typevar:") != std::string::npos ||
+            !enumCppNames_.count(en) || enumMemberApplied_.count(&e)) return;
+        enumMemberApplied_[&e] = en;
+        g.added.push_back(&e);
+    }
+    void noteEnumWants(const AstNode& n, const std::string& want, EnumWantsGuard& g) const {
+        std::string w = want;
+        if (n.type == AstNode::Type::Function || n.type == AstNode::Type::ExprLambda) w = n.fnReturnType;
+        if (n.type == AstNode::Type::Return) {
+            for (const AstNode& c : n.children) noteEnumWant(c, w, g);
+        } else if (n.type == AstNode::Type::Variable && !n.declType.empty() && !n.children.empty()) {
+            noteEnumWant(n.children[0], n.declType, g);
+        }
+        for (const AstNode& c : n.children) noteEnumWants(c, w, g);
+        for (const AstNode& d : n.paramDefaults) noteEnumWants(d, w, g);
+    }
 
     // Bind each type name from the arguments. T in []T, map[K]V, Result[T], *T, or T itself.
     bool unifyType(const std::string& formal, const std::string& actual,
@@ -4420,6 +4501,22 @@ private:
             nexaDeclStack_.pop_back();
             return;
         }
+        // A match arm's names (Ok { v }, Shape.Circle { r }) are in scope in the arm.
+        if ((n.type == AstNode::Type::MatchExpr || n.type == AstNode::Type::ExprMatch) && !n.children.empty()) {
+            discoverNode(n.children[0]);
+            const MatchScrut ms = matchScrut(n);
+            for (size_t i = 1; i < n.children.size(); i++) {
+                openMatchArm(ms, n.children[i]);
+                discoverNode(n.children[i]);
+                closeMatchArm(ms, n.children[i]);
+            }
+            return;
+        }
+        // names.map(fn (s) { ... }): the literal's s is an element of names.
+        if (n.type == AstNode::Type::FnCall && n.initValue == "." && n.children.size() == 2 &&
+            n.children[1].type == AstNode::Type::ExprLambda) {
+            semFillSliceFnLambda(n);
+        }
         if (n.type == AstNode::Type::For) {
             if (!n.children.empty()) discoverNode(n.children[0]);
             const bool range = forIsRange(n);
@@ -4443,7 +4540,7 @@ private:
             std::string valT = "int";
             if (nexaIsSliceType(collT)) keyT = nexaSliceElem(collT);
             else if (nexaIsMapType(collT)) nexaSplitMapType(collT, keyT, valT);
-            else if (collT == "string") keyT = "string";
+            else if (collT == "string") keyT = "char";
             nexaDeclStack_.push_back({});
             if (!n.value.empty()) semDeclare(n.value, keyT);
             if (!n.initValue.empty()) semDeclare(n.initValue, valT);
@@ -5208,6 +5305,13 @@ private:
                     auto it = structLitApplied_.find(&e);
                     if (it != structLitApplied_.end()) return "struct:" + it->second;
                 }
+                // Box { v: x } in a copy of a function that names a type: the copy's own
+                // Box, from what x is there.
+                if (!genericStructs_.empty() && e.value.find('[') == std::string::npos && genericStructs_.count(e.value)) {
+                    std::string why;
+                    const std::string app = inferStructLitApp(e, {}, why);
+                    if (!app.empty()) return "struct:" + app;
+                }
                 return std::string("struct:") + e.value;
             }
             case AstNode::Type::ExprEnumLit:
@@ -5851,6 +5955,14 @@ private:
                 if (auto h = hoistedMethodCall(e, varMap, varIsString, varIsFloat, varIsChar, varIsBool)) return *h;
             }
             std::string recv = emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+            // What holds the receiver once, by reference (const auto& __v = ...): an element
+            // of a temporary, or a field of one, is held as a copy (exprRefersIntoTemp), and
+            // a method that changes it changes that copy. Called in place, it is read in place.
+            const bool recvIntoTemp = !isPointerType(recvT) && exprRefersIntoTemp(e.children[0]);
+            auto recvHeld = [&]() {
+                return recvIntoTemp ? std::string(emitAtFileScope_ ? "([]() { return " : "([&]() { return ") + recv + "; })()" : recv;
+            };
+            const char* const mutHold = recvIntoTemp ? "auto&&" : "auto&";
             // Through a pointer, out.push(x) calls the method on what it points at,
             // as p.method() does for a struct.
             if (isPointerType(recvT) && (nexaIsSliceType(recvBare) || nexaIsMapType(recvBare) || recvBare == "json" ||
@@ -5866,7 +5978,7 @@ private:
                         if (emitAtFileScope_) { ownErrorsReject_ = true; return recv + ".value()"; }
                         const std::string fail = "{ __nexa_raise_result(__r.error()); /*__nexa_chk*/" + errPropagate() + " }";
                         if (nexaResultInner(recvBare) == "void") {
-                            return "({ auto&& __r = " + recv + "; if (!__r.ok()) " + fail + " (void)0; })";
+                            return "({ auto&& __r = " + recvHeld() + "; if (!__r.ok()) " + fail + " (void)0; })";
                         }
                         // A variable's value is read in place, as value() & returned it; a
                         // temporary's is moved out, as value() && did.
@@ -5888,8 +6000,8 @@ private:
                 const std::string inner = optionInner(oen);
                 const bool plain = exprIsPlainPlace(e.children[0]);
                 auto held = [&](const std::string& body) {
-                    if (emitAtFileScope_) return "[]() { auto&& __o = " + recv + "; return " + body + "; }()";
-                    return "({ auto&& __o = " + recv + "; " + body + "; })";
+                    if (emitAtFileScope_) return "[]() { auto&& __o = " + recvHeld() + "; return " + body + "; }()";
+                    return "({ auto&& __o = " + recvHeld() + "; " + body + "; })";
                 };
                 if (e.value == "is_some" || e.value == "is_none") {
                     if (e.children.size() != 1) throw std::runtime_error(e.value + " expects no arguments");
@@ -5908,8 +6020,8 @@ private:
                     if (e.children.size() != 1) throw std::runtime_error("value expects no arguments");
                     needNoneFail_ = true;
                     if (plain) return "(" + recv + ".__tag == " + tag + " ? " + recv + "." + fld + " : (__nexa_none_fail(), " + recv + "." + fld + "))";
-                    if (emitAtFileScope_) return "[]() { auto&& __o = " + recv + "; if (__o.__tag != " + tag + ") __nexa_none_fail(); return __o." + fld + "; }()";
-                    return "({ auto&& __o = " + recv + "; if (__o.__tag != " + tag + ") __nexa_none_fail(); __o." + fld + "; })";
+                    if (emitAtFileScope_) return "[]() { auto&& __o = " + recvHeld() + "; if (__o.__tag != " + tag + ") __nexa_none_fail(); return __o." + fld + "; }()";
+                    return "({ auto&& __o = " + recvHeld() + "; if (__o.__tag != " + tag + ") __nexa_none_fail(); __o." + fld + "; })";
                 }
                 if (e.value == "or") {
                     if (e.children.size() != 2) throw std::runtime_error("or takes one value: o.or(fallback)");
@@ -5976,7 +6088,7 @@ private:
                 if (e.value == "first" || e.value == "last") {
                     // xs.first() / xs.last(): Some(the element), or None when xs is empty.
                     if (e.children.size() != 1) throw std::runtime_error(e.value + " expects no arguments");
-                    return emitOptionMake(inferExprNexaType(e), "const auto& __v = " + recv + ";", "!__v.empty()",
+                    return emitOptionMake(inferExprNexaType(e), "const auto& __v = " + recvHeld() + ";", "!__v.empty()",
                                           e.value == "first" ? "__v.front()" : "__v.back()", "xs." + e.value + "()");
                 }
                 if (e.value == "find" || e.value == "any" || e.value == "all" || e.value == "filter" ||
@@ -5990,7 +6102,7 @@ private:
                     std::string f = emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
                     bareLambda_ = false;
                     if (valueRaises) f = ownErrGuard(f);
-                    const std::string setup = "const auto& __v = " + recv + "; auto&& __f = " + f + "; size_t __i = 0;";
+                    const std::string setup = "const auto& __v = " + recvHeld() + "; auto&& __f = " + f + "; size_t __i = 0;";
                     const std::string loop = " for (; __i < __v.size(); __i++)";
                     // A literal that can throw: the call is followed by the test of the
                     // flag, as a call to a function that can throw is.
@@ -6039,7 +6151,7 @@ private:
                     // A normal build leaves an empty pop unchecked. --debug stops
                     // before back(), the way a bad index stops.
                     std::string guard = lineDirectives_ ? " if (__nexa_v.empty()) __nexa_empty_fail(\"pop\");" : "";
-                    return lamOpen() + " auto& __nexa_v = " + recv + ";" + guard + " " + et +
+                    return lamOpen() + " " + mutHold + " __nexa_v = " + recvHeld() + ";" + guard + " " + et +
                         " __nexa_x = __nexa_v.back(); __nexa_v.pop_back(); return __nexa_x; })()";
                 }
                 if (e.value == "clear") {
@@ -6050,14 +6162,14 @@ private:
                     if (e.children.size() != 3) throw std::runtime_error("insert expects two arguments");
                     std::string idx = emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
                     std::string val = emitExpr(e.children[2], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
-                    return lamOpen() + " auto& __nexa_v = " + recv + "; int __nexa_i = " + idx +
+                    return lamOpen() + " " + mutHold + " __nexa_v = " + recvHeld() + "; int __nexa_i = " + idx +
                         "; int __nexa_n = (int)__nexa_v.size(); if (__nexa_i < 0) __nexa_i = 0; if (__nexa_i > __nexa_n) __nexa_i = __nexa_n; __nexa_v.insert(__nexa_v.begin() + __nexa_i, " +
                         val + "); })()";
                 }
                 if (e.value == "has") {
                     if (e.children.size() != 2) throw std::runtime_error("has expects one argument");
                     std::string val = emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
-                    return lamOpen() + " const auto& __nexa_v = " + recv + "; const auto& __nexa_x = " + val +
+                    return lamOpen() + " const auto& __nexa_v = " + recvHeld() + "; const auto& __nexa_x = " + val +
                         "; for (const auto& __nexa_e : __nexa_v) { if (__nexa_e == __nexa_x) return true; } return false; })()";
                 }
                 if (e.value == "remove") {
@@ -6070,12 +6182,12 @@ private:
                           " if ((unsigned long long)(long long)__nexa_i >= __nexa_v.size())"
                           " __nexa_remove_fail((long long)__nexa_i, __nexa_v.size());"
                         : "";
-                    return lamOpen() + " auto& __nexa_v = " + recv + "; int __nexa_i = " + idx + ";" +
+                    return lamOpen() + " " + mutHold + " __nexa_v = " + recvHeld() + "; int __nexa_i = " + idx + ";" +
                         guard + " __nexa_v.erase(__nexa_v.begin() + __nexa_i); })()";
                 }
                 if (e.value == "reverse") {
                     if (e.children.size() != 1) throw std::runtime_error("reverse expects no arguments");
-                    return lamOpen() + " auto& __nexa_v = " + recv +
+                    return lamOpen() + " " + mutHold + " __nexa_v = " + recvHeld() +
                         "; size_t __nexa_n = __nexa_v.size(); for (size_t __nexa_i = 0; __nexa_i + __nexa_i + 1 < __nexa_n; __nexa_i++) { auto __nexa_t = __nexa_v[__nexa_i]; __nexa_v[__nexa_i] = __nexa_v[__nexa_n - 1 - __nexa_i]; __nexa_v[__nexa_n - 1 - __nexa_i] = __nexa_t; } })()";
                 }
                 if (e.value == "sort" || e.value == "sort_desc") {
@@ -6108,7 +6220,7 @@ private:
                 if (e.value == "join") {
                     if (e.children.size() != 2) throw std::runtime_error("join expects one argument");
                     std::string sep = emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
-                    return lamOpen() + " const auto& __nexa_v = " + recv + "; std::string __nexa_s = " + sep +
+                    return lamOpen() + " const auto& __nexa_v = " + recvHeld() + "; std::string __nexa_s = " + sep +
                         "; std::string __nexa_o; for (size_t __nexa_i = 0; __nexa_i < __nexa_v.size(); __nexa_i++) { if (__nexa_i) __nexa_o += __nexa_s; __nexa_o += __nexa_v[__nexa_i]; } return __nexa_o; })()";
                 }
                 if (e.value == "min" || e.value == "max") {
@@ -6119,7 +6231,7 @@ private:
                     std::string guard = lineDirectives_
                         ? " if (__nexa_v.empty()) __nexa_empty_fail(\"" + e.value + "\");"
                         : "";
-                    return lamOpen() + " const auto& __nexa_v = " + recv + ";" + guard +
+                    return lamOpen() + " const auto& __nexa_v = " + recvHeld() + ";" + guard +
                         " auto __nexa_m = __nexa_v[0]; for (size_t __nexa_i = 1; __nexa_i < __nexa_v.size(); __nexa_i++) { if (__nexa_v[__nexa_i]" + op +
                         "__nexa_m) __nexa_m = __nexa_v[__nexa_i]; } return __nexa_m; })()";
                 }
@@ -6128,7 +6240,7 @@ private:
                     // The accumulator is the element type, not auto, so summing []i8
                     // wraps at 8 bits exactly as `a + b` on two i8 values would.
                     std::string et = nexaTypeToCpp(nexaSliceElem(recvBare));
-                    return lamOpen() + " const auto& __nexa_v = " + recv + "; " + et +
+                    return lamOpen() + " const auto& __nexa_v = " + recvHeld() + "; " + et +
                         " __nexa_s = 0; for (const auto& __nexa_e : __nexa_v) __nexa_s += __nexa_e; return __nexa_s; })()";
                 }
             }
@@ -6138,7 +6250,7 @@ private:
                     // missing key is not added.
                     if (e.children.size() != 2) throw std::runtime_error("get expects one argument: m.get(key)");
                     const std::string key = emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
-                    return emitOptionMake(inferExprNexaType(e), "const auto& __m = " + recv + "; auto __it = __m.find(" +
+                    return emitOptionMake(inferExprNexaType(e), "const auto& __m = " + recvHeld() + "; auto __it = __m.find(" +
                                           key + ");", "__it != __m.end()", "__it->second", "m.get(key)");
                 }
                 if (e.value == "has") {
@@ -6160,14 +6272,14 @@ private:
                     if (e.children.size() != 1) throw std::runtime_error("keys expects no arguments");
                     std::string k, v;
                     if (!nexaSplitMapType(recvBare, k, v)) throw std::runtime_error("Invalid map type");
-                    return lamOpen() + " const auto& __nexa_m = " + recv + "; std::vector<" + nexaTypeToCpp(k) +
+                    return lamOpen() + " const auto& __nexa_m = " + recvHeld() + "; std::vector<" + nexaTypeToCpp(k) +
                         "> __nexa_ks; __nexa_ks.reserve(__nexa_m.size()); for (const auto& __nexa_kv : __nexa_m) __nexa_ks.push_back(__nexa_kv.first); return __nexa_ks; })()";
                 }
                 if (e.value == "values") {
                     if (e.children.size() != 1) throw std::runtime_error("values expects no arguments");
                     std::string k, v;
                     if (!nexaSplitMapType(recvBare, k, v)) throw std::runtime_error("Invalid map type");
-                    return lamOpen() + " const auto& __nexa_m = " + recv + "; std::vector<" + nexaTypeToCpp(v) +
+                    return lamOpen() + " const auto& __nexa_m = " + recvHeld() + "; std::vector<" + nexaTypeToCpp(v) +
                         "> __nexa_vs; __nexa_vs.reserve(__nexa_m.size()); for (const auto& __nexa_kv : __nexa_m) __nexa_vs.push_back(__nexa_kv.second); return __nexa_vs; })()";
                 }
             }
@@ -7058,6 +7170,7 @@ private:
             if (formal.empty() || formal.find("typevar:") == std::string::npos) continue;
             std::string actual = (i < lit.children.size()) ? inferExprNexaType(lit.children[i]) : std::string("int");
             if (!subst.empty()) substTypeStr(actual, subst);
+            if (litBindsTypeVar(formal, actual, binds)) continue;
             if (!unifyType(formal, actual, binds, fail)) {
                 if (fail.empty()) fail = lit.paramNames[i] + " is " + formal + " and " + actual;
                 return "";
@@ -7078,6 +7191,16 @@ private:
         return app;
     }
 
+    // Some(x) or Box { v: x } in the body of fn f[T](x: T): the field is T, and so is the
+    // literal's own T there. Each copy of f is worked out again with T written in.
+    bool litBindsTypeVar(const std::string& formal, const std::string& actual,
+                         std::map<std::string, std::string>& binds) const {
+        if (!isTypeVar(formal) || !isTypeVar(actual)) return false;
+        auto it = binds.find(typeVarName(formal));
+        if (it != binds.end()) return it->second == actual;
+        binds[typeVarName(formal)] = actual;
+        return true;
+    }
     std::string structLitUseName(const AstNode& e) const {
         if (!structLitApplied_.empty()) {
             auto it = structLitApplied_.find(&e);
@@ -7131,6 +7254,7 @@ private:
                 if (formal.empty() || formal.find("typevar:") == std::string::npos) continue;
                 std::string actual = (i < lit.children.size()) ? inferExprNexaType(lit.children[i]) : std::string("int");
                 if (!subst.empty()) substTypeStr(actual, subst);
+                if (litBindsTypeVar(formal, actual, binds)) continue;
                 if (!unifyType(formal, actual, binds, fail)) {
                     if (fail.empty()) fail = lit.paramNames[i] + " is " + formal + " and " + actual;
                     return "";
@@ -7195,6 +7319,15 @@ private:
         std::function<void(const std::string&)> ensureEnumApp;
         std::function<void(const std::string&)> noteType;
         std::function<void(const AstNode&, const std::map<std::string, std::string>&, const std::string&)> scanAny;
+        // While one copy of a function that names a type is scanned, what its literals
+        // make, so let v = Box { v: x } there reads as that copy's Box[string]. Erased
+        // when the copy is done: the next copy makes its own.
+        std::vector<std::pair<std::map<const AstNode*, std::string>*, const AstNode*>> copyApplied;
+        auto noteCopyApplied = [&](std::map<const AstNode*, std::string>& m, const AstNode& n, const std::string& app) {
+            if (app.find('[') == std::string::npos || app.find("typevar:") != std::string::npos || m.count(&n)) return;
+            m[&n] = app;
+            copyApplied.push_back({&m, &n});
+        };
 
         noteType = [&](const std::string& t) {
             for (size_t i = 0; i < t.size();) {
@@ -7421,7 +7554,7 @@ private:
                 std::string keyT = "int", valT = "int";
                 if (nexaIsSliceType(collT)) keyT = nexaSliceElem(collT);
                 else if (nexaIsMapType(collT)) nexaSplitMapType(collT, keyT, valT);
-                else if (collT == "string") keyT = "string";
+                else if (collT == "string") keyT = "char";
                 nexaDeclStack_.push_back({});
                 nexaDeclStack_.back()[n.value] = keyT;
                 if (!n.initValue.empty()) nexaDeclStack_.back()[n.initValue] = valT;
@@ -7465,8 +7598,20 @@ private:
                 for (const AstNode& c : n.children) scanAny(c, subst, "");
                 std::string why;
                 std::string app = inferStructLitApp(n, subst, why);
+                {
+                    // let b: Bag[string] = Bag { items: [] }: the type written beside it says
+                    // what T is, where an empty [] alone would say int.
+                    std::string w = want;
+                    if (!subst.empty() && w.find("typevar:") != std::string::npos) substTypeStr(w, subst);
+                    if (isStructDeclType(w) && n.value.find('[') == std::string::npos && genericStructs_.count(n.value)) {
+                        const std::string wn = structNameFromDecl(w);
+                        if (nexaTypeAppBase(wn) == n.value && wn.find('[') != std::string::npos &&
+                            wn.find("typevar:") == std::string::npos) app = wn;
+                    }
+                }
                 if (app.empty()) semError(n, why.empty() ? "Unknown struct type: " + n.value : why);
                 if (subst.empty() && app.find('[') != std::string::npos) structLitApplied_[&n] = app;
+                else if (!subst.empty()) noteCopyApplied(structLitApplied_, n, app);
                 if (app.find('[') != std::string::npos && app.find("typevar:") == std::string::npos) ensureApp(app);
                 at = saved;
                 return;
@@ -7477,6 +7622,7 @@ private:
                 std::string app = inferEnumLitApp(n, subst, why);
                 if (app.empty()) semError(n, why.empty() ? "Unknown enum type: " + n.value : why);
                 if (subst.empty() && app.find('[') != std::string::npos) enumLitApplied_[&n] = app;
+                else if (!subst.empty()) noteCopyApplied(enumLitApplied_, n, app);
                 if (app.find('[') != std::string::npos && app.find("typevar:") == std::string::npos) ensureEnumApp(app);
                 at = saved;
                 return;
@@ -7491,6 +7637,7 @@ private:
                         (genericEnums_.count(nexaTypeAppBase(base)) || enumCppNames_.count(base))) {
                         ensureEnumApp(base);
                         if (subst.empty()) enumMemberApplied_[&n] = base;
+                        else noteCopyApplied(enumMemberApplied_, n, base);
                     }
                 } else if (genericEnums_.count(base)) {
                     // Option.None beside let a: Option[int]
@@ -7502,6 +7649,7 @@ private:
                             en.find("typevar:") == std::string::npos) {
                             ensureEnumApp(en);
                             if (subst.empty()) enumMemberApplied_[&n] = en;
+                            else noteCopyApplied(enumMemberApplied_, n, en);
                         }
                     }
                 }
@@ -7550,6 +7698,47 @@ private:
                 at = saved;
                 return;
             }
+            // A function literal's names have their types inside it, and its returns
+            // are its own: p.tags.first() in names.map(fn (p) { ... }) is an Option of
+            // a string. A literal given to xs.map and the like takes its element type
+            // now, as the checker would later.
+            if (n.type == AstNode::Type::FnCall && n.initValue == "." && subst.empty() && n.children.size() == 2 &&
+                n.children[1].type == AstNode::Type::ExprLambda) {
+                semFillSliceFnLambda(n);
+            }
+            // [Some(3), None] beside let os: []Option[int]: each element stands beside the
+            // element type, and a map literal's keys and values beside theirs.
+            if ((n.type == AstNode::Type::ExprArrayLiteral || n.type == AstNode::Type::ExprMapLiteral) && !want.empty()) {
+                std::string w = want;
+                if (!subst.empty() && w.find("typevar:") != std::string::npos) substTypeStr(w, subst);
+                std::string kw, vw;
+                if (n.type == AstNode::Type::ExprArrayLiteral && nexaIsSliceType(w)) kw = vw = nexaSliceElem(w);
+                else if (n.type == AstNode::Type::ExprMapLiteral && nexaIsMapType(w)) nexaSplitMapType(w, kw, vw);
+                if (!vw.empty()) {
+                    for (size_t i = 0; i < n.children.size(); i++) {
+                        const bool key = n.type == AstNode::Type::ExprMapLiteral && i % 2 == 0;
+                        scanAny(n.children[i], subst, key ? kw : vw);
+                    }
+                    at = saved;
+                    return;
+                }
+            }
+            if (n.type == AstNode::Type::ExprLambda) {
+                nexaDeclStack_.push_back({});
+                for (size_t i = 0; i < n.paramNames.size(); i++) {
+                    std::string t = i < n.paramTypes.size() ? n.paramTypes[i] : std::string("int");
+                    if (!subst.empty() && t.find("typevar:") != std::string::npos) substTypeStr(t, subst);
+                    noteType(t);
+                    nexaDeclStack_.back()[n.paramNames[i]] = t;
+                }
+                std::string retWant = n.fnReturnType;
+                if (!subst.empty() && retWant.find("typevar:") != std::string::npos) substTypeStr(retWant, subst);
+                noteType(retWant);
+                for (const AstNode& c : n.children) scanAny(c, subst, retWant);
+                nexaDeclStack_.pop_back();
+                at = saved;
+                return;
+            }
             noteTypeSub(n.declType, subst);
             noteTypeSub(n.fnReturnType, subst);
             noteTypeSub(n.receiverType, subst);
@@ -7593,6 +7782,8 @@ private:
             for (size_t i = 0; i < fn.paramNames.size(); i++) noteTypeSub(canonicalParamType(fn, i), subst);
             noteTypeSub(fn.fnReturnType, subst);
             scanAny(fn, subst, "");
+            for (auto& ca : copyApplied) ca.first->erase(ca.second);
+            copyApplied.clear();
         }
         nexaDeclStack_.clear();
         at = nullptr;
@@ -7963,7 +8154,7 @@ private:
                 } else if (nexaIsMapType(collT)) {
                     nexaSplitMapType(collT, keyT, valT);
                 } else if (collT == "string") {
-                    keyT = "string";
+                    keyT = "char";
                 }
                 nexaDeclStack_.push_back({});
                 semDeclare(s.value, keyT);
@@ -13235,6 +13426,26 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         }
         return false;
     }
+    // An element of a temporary, or a field of one: mk()[0], mk()[0].tags. A reference
+    // bound to it outlives the temporary (C++ keeps a temporary alive for a reference to
+    // it or to its field, not to what its operator[] returns), so a method called on it
+    // is called on a copy. A name, a field or element of one, and what a pointer points
+    // at, stay where they are.
+    static bool exprRootedInPlace(const AstNode& e) {
+        if (e.type == AstNode::Type::ExprVarRef) return true;
+        if (e.type == AstNode::Type::ExprMember) {
+            if (e.isArrowMember) return true;
+            return e.children.size() == 1 && exprRootedInPlace(e.children[0]);
+        }
+        if (e.type == AstNode::Type::ExprArrayIndex) {
+            if (e.children.size() >= 2) return exprRootedInPlace(e.children[0]);
+            return !e.value.empty();
+        }
+        return false;
+    }
+    static bool exprRefersIntoTemp(const AstNode& e) {
+        return (e.type == AstNode::Type::ExprMember || e.type == AstNode::Type::ExprArrayIndex) && !exprRootedInPlace(e);
+    }
 
     // What a match looks at: its Nexa type; the enum, when it is one; whether it is a
     // Result or a plain value (an int, char, string or bool); and the variable's name when
@@ -14294,6 +14505,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
     }
 
     bool bareLambda_ = false;
+    int lambdaDepth_ = 0;  // function literals open around the one being emitted
     std::string emitLambdaExpr(const AstNode& e,
                               const std::map<std::string, std::string>& varMap,
                               const std::map<std::string, bool>* varIsString,
@@ -14325,14 +14537,23 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         std::map<std::string, bool> localChar = varIsChar ? *varIsChar : std::map<std::string, bool>{};
         std::map<std::string, bool> localBool = varIsBool ? *varIsBool : std::map<std::string, bool>{};
         std::map<std::string, bool> localEnum;
-        int varIdx = 10000;
+        // A literal inside a literal names its parameters and locals apart from the outer
+        // one's, which it can read: xs.filter(fn (n) { return ys.any(fn (y) { return y == n; }); }).
+        struct DepthUp {
+            int& d;
+            explicit DepthUp(int& v) : d(v) { ++d; }
+            ~DepthUp() { --d; }
+        } depthUp(lambdaDepth_);
+        const int depth = lambdaDepth_ - 1;
+        int varIdx = 10000 + 10000 * depth;
         nexaDeclStack_.push_back({});
         varStructPush();
         std::string sig;
         for (size_t i = 0; i < e.paramNames.size(); i++) {
             if (i) sig += ", ";
             std::string nexaT = (i < pts.size()) ? pts[i] : "int";
-            std::string pname = preserveNames_ ? preservedVarName(e.paramNames[i], localMap) : ("__nexa_lam_" + std::to_string(i));
+            std::string pname = preserveNames_ ? preservedVarName(e.paramNames[i], localMap)
+                : (depth ? "__nexa_lam" + std::to_string(depth) + "_" : std::string("__nexa_lam_")) + std::to_string(i);
             // Handed to a slice function and safe for it (lambdaRefOk_): the element by reference.
             bool byRef = false;
             if (bare && lambdaRefOk_.count(&e) && typeIsHeavyParam(nexaT)) {
@@ -15466,6 +15687,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 const std::string& m = e.value;
                 std::string R = emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
                 if (m == "__fmt") return emitFmtCall(e, R);
+                // A list held once by reference: an element or field of a temporary as a copy.
+                auto heldList = [&]() {
+                    return exprRefersIntoTemp(e.children[0]) ? lamOpen() + " return " + R + "; })()" : R;
+                };
                 std::string A0 = e.children.size() > 1 ? emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool) : "";
                 std::string A1 = e.children.size() > 2 ? emitExpr(e.children[2], varMap, varIsString, varIsFloat, varIsChar, varIsBool) : "";
                 // A call that can throw in the receiver or an argument: all three first, in
@@ -15487,7 +15712,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                         return "((" + R + ").find(" + A0 + ") != (" + R + ").end())";
                     }
                     if (nexaIsSliceType(inferExprNexaType(e.children[0]))) {
-                        return lamOpen() + " const auto& __nexa_v = " + R + "; const auto& __nexa_x = " + A0 +
+                        return lamOpen() + " const auto& __nexa_v = " + heldList() + "; const auto& __nexa_x = " + A0 +
                             "; for (const auto& __nexa_e : __nexa_v) { if (__nexa_e == __nexa_x) return true; } return false; })()";
                     }
                     return "([](const std::string& __s, const std::string& __p){ return __s.find(__p) != std::string::npos; })(" + R + ", " + A0 + ")";
@@ -15501,7 +15726,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     // searches from the start; past the end, there is nothing to find.
                     const std::string from = A1.empty() ? std::string("0") : A1;
                     if (nexaIsSliceType(inferExprNexaType(e.children[0]))) {
-                        return lamOpen() + " const auto& __nexa_v = " + R + "; const auto& __nexa_x = " + A0 +
+                        return lamOpen() + " const auto& __nexa_v = " + heldList() + "; const auto& __nexa_x = " + A0 +
                             "; int __nexa_i = (int)(" + from + "); if (__nexa_i < 0) __nexa_i = 0;"
                             " for (; __nexa_i < (int)__nexa_v.size(); __nexa_i++) { if (__nexa_v[(size_t)__nexa_i] == __nexa_x) return __nexa_i; } return -1; })()";
                     }
@@ -15510,7 +15735,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 }
                 if (m == "last_index_of") {
                     if (nexaIsSliceType(inferExprNexaType(e.children[0]))) {
-                        return lamOpen() + " const auto& __nexa_v = " + R + "; const auto& __nexa_x = " + A0 +
+                        return lamOpen() + " const auto& __nexa_v = " + heldList() + "; const auto& __nexa_x = " + A0 +
                             "; for (int __nexa_i = (int)__nexa_v.size() - 1; __nexa_i >= 0; __nexa_i--) { if (__nexa_v[(size_t)__nexa_i] == __nexa_x) return __nexa_i; } return -1; })()";
                     }
                     return useStr("last_index_of") + "(" + R + ", " + A0 + ")";
@@ -15518,7 +15743,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 if (m == "count") {
                     // Non-overlapping, left to right, as replace() walks: "aaaa".count("aa") is 2.
                     if (nexaIsSliceType(inferExprNexaType(e.children[0]))) {
-                        return lamOpen() + " const auto& __nexa_v = " + R + "; const auto& __nexa_x = " + A0 +
+                        return lamOpen() + " const auto& __nexa_v = " + heldList() + "; const auto& __nexa_x = " + A0 +
                             "; int __nexa_c = 0; for (const auto& __nexa_e : __nexa_v) { if (__nexa_e == __nexa_x) __nexa_c++; } return __nexa_c; })()";
                     }
                     return useStr("count") + "(" + R + ", " + A0 + ")";

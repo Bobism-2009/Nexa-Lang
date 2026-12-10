@@ -367,6 +367,12 @@ public:
             } else if (t.value == "Some") {
                 if (next == TokenType::LParen) named = true;
                 if (prev == TokenType::Fn) fnSome = true;
+            } else if (t.value == "os") {
+                // let os = ..., fn f(os: ...), for (os in ...): a file that does not
+                // include <std/os> may name its own os, and os.filter(...) is a method.
+                if (prev == TokenType::Let || prev == TokenType::Const ||
+                    ((prev == TokenType::LParen || prev == TokenType::Comma) && next == TokenType::Colon) ||
+                    (prev == TokenType::LParen && i + 1 < tokens_.size() && tokens_[i + 1].value == "in")) osName_ = true;
             } else if (t.value == "None") {
                 if (prev != TokenType::Dot && next != TokenType::Dot && prev != TokenType::LBrace &&
                     prev != TokenType::Semicolon && prev != TokenType::RBrace) named = true;  // not a variant: enum M { None; }
@@ -651,6 +657,8 @@ private:
     bool optionBuiltin_ = false;
     bool someBuiltin_ = false;
     bool noneBuiltin_ = false;
+    bool osName_ = false;  // the file declares a name os (noteBuiltinOption)
+    bool osIsModule() const { return modules_.hasOs() || !osName_; }
     // type Id = int: Id stands for int everywhere a type is written. Expanded
     // here so the rest of the compiler never sees the alias.
     std::map<std::string, std::string> typeAliases_;
@@ -3074,7 +3082,7 @@ private:
                 if (peek().type == TokenType::Semicolon) advance();
             } else if (t.type == TokenType::Identifier && t.value == "io") {
                 stmts.push_back(parseIoCall());
-            } else if (t.type == TokenType::Identifier && t.value == "os") {
+            } else if (t.type == TokenType::Identifier && t.value == "os" && osIsModule()) {
                 stmts.push_back(parseOsCall());
             } else if (t.type == TokenType::Identifier && t.value == "dll") {
                 stmts.push_back(parseDllCall());
@@ -4382,7 +4390,7 @@ private:
                 if (peek().type == TokenType::Semicolon) advance();
             } else if (t.type == TokenType::Identifier && t.value == "io") {
                 stmts.push_back(parseIoCall());
-            } else if (t.type == TokenType::Identifier && t.value == "os") {
+            } else if (t.type == TokenType::Identifier && t.value == "os" && osIsModule()) {
                 stmts.push_back(parseOsCall());
             } else if (t.type == TokenType::Identifier && t.value == "dll") {
                 stmts.push_back(parseDllCall());
@@ -5208,7 +5216,7 @@ private:
                                          std::to_string(peek().line));
             }
         }
-        if (peek().type == TokenType::Identifier && peek().value == "os" && pos_ + 2 < tokens_.size() &&
+        if (peek().type == TokenType::Identifier && peek().value == "os" && osIsModule() && pos_ + 2 < tokens_.size() &&
             tokens_[pos_ + 1].type == TokenType::Dot && tokens_[pos_ + 2].type == TokenType::Identifier) {
             std::string method = tokens_[pos_ + 2].value;
             if (method == "getenv") return applyIndexAndDotPostfix(parseOsGetenv());
