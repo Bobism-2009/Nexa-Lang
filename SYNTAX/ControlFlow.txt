@@ -132,7 +132,9 @@ MATCH
       _ => { stmts }
   }
   Pattern matching on enum variants, a Result, or a value. Each arm is
-  Pattern => { body }; the first arm that fits runs.
+  Pattern => { body }; the first arm that fits runs. An arm of one statement
+  needs no braces; it ends at a , or ; (or at the match's closing brace):
+      match (o) { Some(v) => io.println(v), None => io.println("none") }
   - Arms use => (fat arrow), not case/break
   - A variant with fields can destructure them: Shape.Circle { radius } =>
     binds radius as a local variable inside that arm's body
@@ -169,9 +171,9 @@ MATCH
   PATTERNS
     _                         anything
     Enum.Variant              that variant; Enum.Variant { f1, f2 } binds its fields
-    Ok, Ok { v }              a Result that succeeded; v is its value
-    Err, Err { e }            a Result that failed; e is its error text
-    Some, Some { v }          an Option holding a value; v is the value
+    Ok, Ok { v }, Ok(v)       a Result that succeeded; v is its value
+    Err, Err { e }, Err(e)    a Result that failed; e is its error text
+    Some, Some { v }, Some(v) an Option holding a value; v is the value
     None                      an Option holding nothing
     3,  -1,  1 | 2 | 3        an int (any width) equal to one of them
     'a',  'a' | 'e'           a char
@@ -249,6 +251,9 @@ MATCH AS A VALUE
   - Each arm is Pattern => one value, the arms separated by commas (a comma
     after the last is fine). An arm cannot hold a { block }; use the
     statement form above to run statements.
+  - An arm may throw instead of giving a value; the match then gives nothing
+    and the error goes where a throw statement's would:
+      return match (o) { Some(v) => v, None => throw "no value" };
   - Every arm gives the same type. An int arm and a float arm give a float;
     a string arm and an int arm are an error.
   - The same patterns, guards, destructuring and exhaustiveness rules as the
@@ -271,6 +276,8 @@ LOOPS
   for (x in arr) { ... }   - iterate each element of a slice
   for (c in s) { ... }     - iterate each character (a char) of a string
   for (k, v in m) { ... }  - iterate map keys and values (std::map order)
+  for (i, x in xs) { ... } - each element of a slice with its index (an int from 0);
+                             for (i, c in s) gives each character of a string
                              The variable is each element: call its methods, change it
                              (for (s in shapes) { s.grow(); }) -- the slice or map keeps
                              its own; change xs[i] to change the collection.

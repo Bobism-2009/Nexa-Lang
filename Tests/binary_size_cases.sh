@@ -22,7 +22,8 @@
 #              a range loop with a step, s.trim / upper / replace / substring / index_of / count /
 #              repeat and s[a:b] / xs[a:] (each one function, however often called), a string
 #              built from + and one printed from it, and try / catch / throw (NexaC's own errors, with the .value()
-#              calls above caught too) -- is
+#              calls above caught too), and 0.1.18's: a returned closure, 1e2 / 0b11 / 1_000, xs.count(f), xs + ys
+#              and +=, for (i, x in xs), Some(v) and one-statement match arms, and a throw arm -- is
 #              under 64KB, and prints
 #              exactly what the same program built without the slimming
 #              (NEXA_NO_SLIM=1) prints. It does not include std/gfx3d, so the
@@ -140,9 +141,9 @@ fn twice(s: string): Result[int] {
 }
 
 fn checked(n: int): int {
-    if (n > 99) { throw "too big: " + n; }
-    return n;
+    return match (n) { ..99 => n, _ => throw "too big: " + n };
 }
+fn adder(k: int): fn(int): int { return fn (x: int): int { return x + k; }; }
 fn first_long(words: []string): Option[string] {
     for (w in words) {
         if (w.len() > 1) { return Some(w); }
@@ -212,7 +213,7 @@ fn main() {
         let area = match (s) { Shape.Circle { r } => r * r * 3.0, Shape.Box { w, h } => w * h, _ => 0 };
         match (s) {
             Shape.Box { w, h } if w == h => { io.println("square ", w); }
-            Shape.Box { w } => { io.println("box ", w, " ", area); }
+            Shape.Box { w } => io.println("box ", w, " ", area),
             _ => { io.println(match (s) { Shape.Dot => "dot", _ => "round" }, " ", area); }
         }
     }
@@ -223,7 +224,7 @@ fn main() {
             Err { e } => { io.println(match (w) { "x" => "an x", _ => "?" }, ": ", e); }
         }
     }
-    io.println(match (first_long(words)) { Some { w } => w, None => "none" });
+    io.println(match (first_long(words)) { Some(w) => w, None => "none" });
     let lw = loud(words);
     io.println(lw.or("-"), " ", lw.is_some(), " ", loud([]).is_none(), " ", lw.value().len());
     io.println(totals.get("cup").or(0), " ", totals.get("nope").is_none(), " ", words.first().or(""), " ", items.last().value().name);
@@ -234,6 +235,10 @@ fn main() {
                " ", bag.map(fn (x) { return x * sum; }).sum(), " ",
                items.find(fn (it) { return it.name == "cup"; }).value().qty);
     io.println(SCALE(OS_OK), " ", NAME_OF(items[0]), " ", __LINE__, " ", len(__DATE__));
+    let add = adder(sum);
+    let more = bag + [0b11, 1_000];
+    more += [(int)(1e2)];
+    for (i, x in more) { if (i == 0) { io.println(add(x), " ", more.count(fn (v) { return v > 2; })); } }
     try {
         io.println(checked(sum), " ", checked(sum * 100));
     } catch (e) {
@@ -594,7 +599,8 @@ fi
 # section headers were dropped and musl built -Oz; 3,712 with "relro": false),
 # 5,388 on arm64. The
 # everyday program cannot throw, so it links libc++abi without exceptions and
-# no unwinder: 96.9KB on x86-64 (it was 132.7KB), 99.2KB on arm64. Skipped
+# no unwinder: 97.4KB on x86-64 (it was 132.7KB), 99.1KB on arm64, with the
+# 0.1.18 additions (93.9KB / 96.4KB before them). Skipped
 # where the target is not installed or no clang here can build it.
 for T in x86_64-linux arm64-linux; do
     "$NEXAC" nexapkg target list 2>/dev/null | grep -q "^  $T " || { echo "skip musl_$T: not installed"; continue; }

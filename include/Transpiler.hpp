@@ -1043,6 +1043,7 @@ public:
         semCheckTypeParams();
         analyzeParamPassing();
         countSliceFnCalls();
+        noteEscapingLambdas();
 
         // A struct that keys a map needs an order (std::map sorts its keys): field by
         // field, in the order written. Only those get one, and the structs inside them,
@@ -1325,11 +1326,22 @@ public:
             auto consider = [&](const std::string& t, bool valueComplete) {
                 noteType(t, false, valueComplete, depKind, depOrder, enumDeps, enumSeen);
             };
-            for (const std::string& ft : node.paramTypes) consider(ft, true);
+            // A list of its own kind (struct Node { kids: []Node; }) is a tree, not a
+            // cycle: std::vector may hold a type still being defined (C++17), and the
+            // struct's own members see it finished.
+            auto ownList = [&](const std::string& t) {
+                if (!nexaIsSliceType(t)) return false;
+                const std::string el = nexaSliceElem(t);
+                return isStructDeclType(el) && structNameFromDecl(el) == name;
+            };
+            for (const std::string& ft : node.paramTypes) {
+                if (!ownList(ft)) consider(ft, true);
+            }
             for (const AstNode& meth : node.children) {
                 if (meth.type != AstNode::Type::Function) continue;
                 for (const std::string& pt : meth.paramTypes) {
                     if (isStructDeclType(pt) && structNameFromDecl(pt) == name) continue;
+                    if (ownList(pt)) continue;
                     consider(pt, true);
                 }
                 consider(meth.fnReturnType, false);
@@ -2354,7 +2366,7 @@ private:
     static constexpr int kDeferBreak = 1, kDeferContinue = 2, kDeferReturn = 4;
 
     static bool isSliceFnName(const std::string& v) {
-        return v == "find" || v == "any" || v == "all" || v == "filter" || v == "map" || v == "sort_by";
+        return v == "find" || v == "any" || v == "all" || v == "count" || v == "filter" || v == "map" || v == "sort_by";
     }
 
     // At a call through a function value of type fnType: the call, then the test, when one
@@ -2374,8 +2386,8 @@ private:
     static bool isSliceFnCall(const AstNode& n) {
         return n.type == AstNode::Type::FnCall && n.initValue == "." && n.children.size() == 2 &&
                n.children[1].type == AstNode::Type::ExprLambda &&
-               (n.value == "find" || n.value == "any" || n.value == "all" || n.value == "filter" ||
-                n.value == "map" || n.value == "sort_by");
+               (n.value == "find" || n.value == "any" || n.value == "all" || n.value == "count" ||
+                n.value == "filter" || n.value == "map" || n.value == "sort_by");
     }
 
     // A call that can raise one of NexaC's own errors.
@@ -3159,6 +3171,19 @@ private:
     // does not change what a program prints.
     // =====================================================================
 
+    // The names of for (x in coll) and for (a, b in coll): a map's key and value; with
+    // two names, a list's or a string's index and element; with one, the element.
+    static void forInVarTypes(const std::string& collT, bool two, std::string& first, std::string& second) {
+        first = "int";
+        second = "int";
+        std::string elem;
+        if (nexaIsSliceType(collT)) elem = nexaSliceElem(collT);
+        else if (collT == "string") elem = "char";
+        if (nexaIsMapType(collT)) nexaSplitMapType(collT, first, second);
+        else if (two && !elem.empty()) second = elem;
+        else if (!elem.empty()) first = elem;
+    }
+
     // Root variable of an lvalue chain: xs, xs[i], p.a.b, *p, xs[1:2] all root at a name.
     static std::string exprRootVarName(const AstNode& e) {
         switch (e.type) {
@@ -3655,6 +3680,87 @@ private:
     }
     std::set<const AstNode*> lambdaRefOk_;
 
+    // Function literals that outlive the function they are written in: returned, or
+    // stored in something that is -- a local that is returned, a global, self, or what
+    // a pointer parameter points at. Their locals are gone by the time they run, so they
+    // capture by value ([=] ... mutable: a counter keeps counting) instead of by
+    // reference. Every other literal still captures by reference.
+    std::set<const AstNode*> escapingLambdas_;
+    void noteEscapingLambdas() {
+        escapingLambdas_.clear();
+        std::set<std::string> globals;
+        for (const AstNode& n : ast_) {
+            if (n.type == AstNode::Type::Variable) globals.insert(n.value);
+        }
+        // Walks one body, stopping at a literal: its own body is a body of its own.
+        std::function<void(const AstNode&, const std::function<void(const AstNode&)>&)> shallow =
+            [&](const AstNode& n, const std::function<void(const AstNode&)>& f) {
+                f(n);
+                if (n.type == AstNode::Type::ExprLambda) return;
+                for (const AstNode& c : n.children) shallow(c, f);
+                for (const AstNode& d : n.paramDefaults) shallow(d, f);
+            };
+        std::function<void(const AstNode&, std::set<std::string>)> analyze =
+            [&](const AstNode& fn, std::set<std::string> esc) {
+                bool changed = true;
+                auto take = [&](const AstNode& e) {
+                    shallow(e, [&](const AstNode& x) {
+                        if (x.type == AstNode::Type::ExprLambda) {
+                            if (escapingLambdas_.insert(&x).second) changed = true;
+                        } else if (x.type == AstNode::Type::ExprVarRef && esc.insert(x.value).second) {
+                            changed = true;
+                        }
+                    });
+                };
+                auto takeAll = [&](const AstNode& n, size_t from) {
+                    for (size_t i = from; i < n.children.size(); i++) take(n.children[i]);
+                };
+                while (changed) {
+                    changed = false;
+                    for (const AstNode& s : fn.children) {
+                        shallow(s, [&](const AstNode& n) {
+                            if (n.type == AstNode::Type::Return) {
+                                takeAll(n, 0);
+                            } else if (n.type == AstNode::Type::Variable || isAssignStmtType(n.type)) {
+                                if (esc.count(n.value)) takeAll(n, 0);
+                            } else if (n.type == AstNode::Type::AssnMember || n.type == AstNode::Type::AssnDeref) {
+                                if (!n.children.empty() && esc.count(exprRootVarName(n.children[0]))) takeAll(n, 1);
+                            } else if ((n.type == AstNode::Type::FnCall || n.type == AstNode::Type::ExprCall) &&
+                                       (n.initValue == "." || n.initValue == "->") && !n.children.empty() &&
+                                       esc.count(exprRootVarName(n.children[0])) &&
+                                       !isReadOnlyBuiltinMethod(n.value)) {
+                                takeAll(n, 1);
+                            }
+                        });
+                    }
+                }
+                for (const AstNode& s : fn.children) {
+                    shallow(s, [&](const AstNode& n) {
+                        if (n.type == AstNode::Type::ExprLambda) analyze(n, esc);
+                    });
+                }
+            };
+        auto fnSeed = [&](const AstNode& fn) {
+            std::set<std::string> esc = globals;
+            if (!fn.receiverType.empty()) esc.insert("self");
+            for (size_t i = 0; i < fn.paramNames.size(); i++) {
+                if (isPointerType(canonicalParamType(fn, i))) esc.insert(fn.paramNames[i]);
+            }
+            return esc;
+        };
+        auto top = [&](const AstNode& n) {
+            if ((n.type == AstNode::Type::Function && !n.isExtern) || n.type == AstNode::Type::MainFunction) {
+                analyze(n, fnSeed(n));
+            } else if (n.type == AstNode::Type::StructDef) {
+                for (const AstNode& m : n.children) {
+                    if (m.type == AstNode::Type::Function) analyze(m, fnSeed(m));
+                }
+            }
+        };
+        for (const AstNode& n : ast_) top(n);
+        for (const AstNode& n : structInst_) top(n);
+    }
+
     bool paramIsByRef(const AstNode& fn, size_t i) const {
         auto it = paramByRef_.find(&fn);
         if (it == paramByRef_.end() || i >= it->second.size()) return false;
@@ -3853,6 +3959,47 @@ private:
                 "' names a type, so the type is chosen at the call; it cannot be passed as a value");
         }
         return fnTypeFromFnAst(fn);
+    }
+
+    // An overloaded function named as a value where the type it must have is written:
+    // let f: fn(int): int = add1, f = add1 on such a variable, or apply(add1, 5) where
+    // apply's parameter is a fn(int): int. The version with exactly that type, by node.
+    std::map<const AstNode*, size_t> overloadPick_;
+    bool fnTypesSame(const std::string& a, const std::string& b) const {
+        std::vector<std::string> pa, pb;
+        std::string ra, rb;
+        if (!nexaSplitFnType(a, pa, ra) || !nexaSplitFnType(b, pb, rb)) return false;
+        return pa == pb && ra == rb;
+    }
+    size_t namedFnSlotCount(const std::string& name, const std::string& useFile) const {
+        size_t n = 0;
+        for (size_t s = 0; s < fnOverloadSlots_.size(); ++s) {
+            if (fnOverloadSlots_[s].name != name) continue;
+            if (!ast_[fnOverloadSlots_[s].astIndex].isExtern && !sameFileScope(name, useFile)) continue;
+            n++;
+        }
+        return n;
+    }
+    void semPickOverload(const AstNode& v, const std::string& want) {
+        if (v.type != AstNode::Type::ExprVarRef || !nexaIsFnType(want) || !lookupNexaDecl(v.value).empty()) return;
+        if (namedFnSlotCount(v.value, v.srcFile) < 2) return;
+        size_t hit = 0, matches = 0;
+        for (size_t s = 0; s < fnOverloadSlots_.size(); ++s) {
+            if (fnOverloadSlots_[s].name != v.value) continue;
+            const AstNode& fn = ast_[fnOverloadSlots_[s].astIndex];
+            if (!fn.isExtern && !sameFileScope(v.value, v.srcFile)) continue;
+            if (fnHasShapeParams(fn) || fnHasTypeParams(fn)) continue;
+            if (fnTypesSame(fnTypeFromFnAst(fn), want)) {
+                hit = s;
+                matches++;
+            }
+        }
+        if (matches == 1) {
+            overloadPick_[&v] = hit;
+            return;
+        }
+        semError(v, "no version of '" + v.value + "' is a " + nexaTypeForMessage(want) +
+                        ": each one has other parameter or return types");
     }
 
     size_t uniqueNamedFnSlot(const std::string& name, const std::string& useFile = "") const {
@@ -4122,7 +4269,8 @@ private:
             (*m)[&to] = std::move(v);
             g.strs.push_back({m, &to});
         }
-        for (std::set<const AstNode*>* s : {&self.lambdaRefOk_, &self.ownErrLambdas_, &self.valueCalls_, &self.throwingDefers_}) {
+        for (std::set<const AstNode*>* s : {&self.lambdaRefOk_, &self.ownErrLambdas_, &self.valueCalls_, &self.throwingDefers_,
+                                            &self.escapingLambdas_}) {
             if (s->empty() || !s->count(&from) || s->count(&to)) continue;
             s->insert(&to);
             g.sets.push_back({s, &to});
@@ -4536,11 +4684,8 @@ private:
         if (n.type == AstNode::Type::ForIn) {
             if (!n.children.empty()) discoverNode(n.children[0]);
             std::string collT = n.children.empty() ? std::string() : inferExprNexaType(n.children[0]);
-            std::string keyT = "int";
-            std::string valT = "int";
-            if (nexaIsSliceType(collT)) keyT = nexaSliceElem(collT);
-            else if (nexaIsMapType(collT)) nexaSplitMapType(collT, keyT, valT);
-            else if (collT == "string") keyT = "char";
+            std::string keyT, valT;
+            forInVarTypes(collT, !n.initValue.empty(), keyT, valT);
             nexaDeclStack_.push_back({});
             if (!n.value.empty()) semDeclare(n.value, keyT);
             if (!n.initValue.empty()) semDeclare(n.initValue, valT);
@@ -5294,6 +5439,10 @@ private:
             case AstNode::Type::ExprVarRef: {
                 std::string t = lookupNexaDecl(e.value);
                 if (!t.empty()) return t;
+                if (!overloadPick_.empty()) {
+                    auto pk = overloadPick_.find(&e);
+                    if (pk != overloadPick_.end()) return fnTypeFromFnAst(ast_[fnOverloadSlots_[pk->second].astIndex]);
+                }
                 std::string fnT = uniqueNamedFnType(e.value, e.srcFile);
                 if (!fnT.empty()) return fnT;
                 auto enIt = enumCppNames_.find(e.value);
@@ -5394,6 +5543,7 @@ private:
                                 return "enum:Option[" + nexaSliceElem(recvT) + "]";
                             }
                             if (e.value == "any" || e.value == "all") return "bool";
+                            if (e.value == "count" && e.children.size() == 2) return "int";
                             if (e.value == "filter") return recvT;
                             if (e.value == "map" && e.children.size() == 2) {
                                 std::vector<std::string> pts;
@@ -5507,6 +5657,7 @@ private:
                     std::string t0 = inferExprNexaType(e.children[0]);
                     std::string t1 = inferExprNexaType(e.children[1]);
                     if (t0 == "string" || t1 == "string") return "string";
+                    if (nexaIsSliceType(t0)) return t0;  // xs + ys: one list, xs then ys
                     { const std::string fm = nexaFloatMix(t0, t1); if (!fm.empty()) return fm; }
                     return nexaArithIntResultType(t0, t1);
                 }
@@ -6092,9 +6243,10 @@ private:
                                           e.value == "first" ? "__v.front()" : "__v.back()", "xs." + e.value + "()");
                 }
                 if (e.value == "find" || e.value == "any" || e.value == "all" || e.value == "filter" ||
-                    e.value == "map") {
+                    e.value == "map" || (e.value == "count" && e.children.size() == 2)) {
                     // xs.find(f): Some(the first element f says yes to), or None. any / all: does
-                    // f say yes to one / to every one. filter: those it says yes to. map: f of each.
+                    // f say yes to one / to every one. count: to how many. filter: those it says
+                    // yes to. map: f of each.
                     const std::string ret = sliceFnArgRet(e, nexaSliceElem(recvBare));
                     bareLambda_ = e.children[1].type == AstNode::Type::ExprLambda;
                     // A function value that can throw is guarded as a literal is (ownErrGuard).
@@ -6115,6 +6267,7 @@ private:
                     const std::string open = emitAtFileScope_ ? "([]() { " : "([&]() { ";
                     if (e.value == "any") return done(open + setup + loop + " { if (__f(__v[__i])) return true; } return false; })()");
                     if (e.value == "all") return done(open + setup + loop + " { if (!__f(__v[__i])) return false; } return true; })()");
+                    if (e.value == "count") return done(open + setup + " int __c = 0;" + loop + " { if (__f(__v[__i])) __c++; } return __c; })()");
                     if (e.value == "filter" && sharedSliceFns_.count("filter") && typeIsHeavyParam(nexaSliceElem(recvBare))) {
                         // Over structs, strings or slices, the loop is __nexa_filter<T>, one per
                         // element type (kFilterRuntime), and f reaches it through the thunk.
@@ -7551,10 +7704,8 @@ private:
                 if (!n.children.empty()) scanAny(n.children[0], subst, "");
                 std::string collT = n.children.empty() ? std::string() : inferExprNexaType(n.children[0]);
                 if (!subst.empty() && collT.find("typevar:") != std::string::npos) substTypeStr(collT, subst);
-                std::string keyT = "int", valT = "int";
-                if (nexaIsSliceType(collT)) keyT = nexaSliceElem(collT);
-                else if (nexaIsMapType(collT)) nexaSplitMapType(collT, keyT, valT);
-                else if (collT == "string") keyT = "char";
+                std::string keyT, valT;
+                forInVarTypes(collT, !n.initValue.empty(), keyT, valT);
                 nexaDeclStack_.push_back({});
                 nexaDeclStack_.back()[n.value] = keyT;
                 if (!n.initValue.empty()) nexaDeclStack_.back()[n.initValue] = valT;
@@ -8045,7 +8196,9 @@ private:
                 // `let x = x;` reports the outer x (or an undefined name).
                 const bool initWasStrMethod =
                     !s.children.empty() && s.children.back().type == AstNode::Type::StrMethod;
+                if (!s.children.empty() && nexaIsFnType(s.declType)) semPickOverload(s.children.back(), s.declType);
                 for (const AstNode& c : s.children) semExpr(c);
+                for (const AstNode& c : s.children) semCheckGivesValue(c);
                 if (initWasStrMethod && s.children.back().type == AstNode::Type::FnCall) {
                     semRetypeLetFromMethod(s);
                 } else if (s.declType.empty() && !s.children.empty() &&
@@ -8147,14 +8300,12 @@ private:
             case AstNode::Type::ForIn: {
                 if (!s.children.empty()) semExpr(s.children[0]);
                 std::string collT = s.children.empty() ? std::string() : inferExprNexaType(s.children[0]);
-                std::string keyT = "int";
-                std::string valT = "int";
-                if (nexaIsSliceType(collT)) {
-                    keyT = nexaSliceElem(collT);
-                } else if (nexaIsMapType(collT)) {
-                    nexaSplitMapType(collT, keyT, valT);
-                } else if (collT == "string") {
-                    keyT = "char";
+                std::string keyT, valT;
+                forInVarTypes(collT, !s.initValue.empty(), keyT, valT);
+                if (!s.initValue.empty() && !collT.empty() && !nexaIsMapType(collT) && !nexaIsSliceType(collT) &&
+                    collT != "string") {
+                    semError(s, "for (a, b in ...) goes through a map (key, value), a list or a string (index, element)"
+                                ", and this is " + withArticle(nexaTypeForMessage(collT)));
                 }
                 nexaDeclStack_.push_back({});
                 semDeclare(s.value, keyT);
@@ -8255,7 +8406,14 @@ private:
             case AstNode::Type::IncPost:
             case AstNode::Type::DecPost:
                 semCheckNameUse(s, s.value);
+                if (s.type == AstNode::Type::Assignment && s.children.size() == 1) {
+                    semPickOverload(s.children[0], lookupNexaDecl(s.value));
+                }
                 for (const AstNode& c : s.children) semExpr(c);
+                for (const AstNode& c : s.children) semCheckGivesValue(c);
+                if (s.type == AstNode::Type::AssnAdd && s.children.size() == 1) {
+                    semCheckSliceAdd(s, lookupNexaDecl(s.value), inferExprNexaType(s.children[0]), true);
+                }
                 if (s.type == AstNode::Type::Assignment && s.children.size() == 1) {
                     semCheckIntLiteralFits(s.children[0], lookupNexaDecl(s.value), "'" + s.value + "'");
                     semCheckAssignValue(s);
@@ -8267,6 +8425,7 @@ private:
                 // form of its own to print in.
                 for (const AstNode& c : s.children) {
                     semExpr(c);
+                    semCheckGivesValue(c);
                     const std::string why = semNoPrintedForm(inferExprNexaType(c));
                     if (!why.empty()) semError(c, why);
                 }
@@ -8471,7 +8630,10 @@ private:
     void semFillSliceFnLambda(const AstNode& e) {
         if (e.children.size() != 2 || e.children[1].type != AstNode::Type::ExprLambda) return;
         const bool two = e.value == "sort_by";
-        if (!two && e.value != "find" && e.value != "any" && e.value != "all" && e.value != "filter" && e.value != "map") return;
+        if (!two && e.value != "find" && e.value != "any" && e.value != "all" && e.value != "count" && e.value != "filter" &&
+            e.value != "map") {
+            return;
+        }
         std::string rt = inferExprNexaType(e.children[0]);
         if (isPointerType(rt)) rt = pointerPointeeType(rt);
         if (!nexaIsSliceType(rt)) return;
@@ -8488,8 +8650,74 @@ private:
     // nullptr for a literal whose return type is written or not to be worked out.
     std::vector<std::vector<std::string>*> semLambdaRets_;
 
+    // A call that gives nothing back -- a fn with no return value, or xs.sort() /
+    // reverse() / push() and the other methods that change a list in place -- where a
+    // value is wanted. It reached C++ as "cannot initialize ... with an rvalue of type
+    // 'void'", about code the user never wrote.
+    void semCheckGivesValue(const AstNode& c) {
+        if (c.type != AstNode::Type::FnCall && c.type != AstNode::Type::StrMethod && c.type != AstNode::Type::ExprCall) return;
+        if (inferExprNexaType(c) != "void") return;
+        if (c.type == AstNode::Type::FnCall && c.initValue == "." && !c.children.empty()) {
+            std::string recvT = inferExprNexaType(c.children[0]);
+            if (isPointerType(recvT)) recvT = pointerPointeeType(recvT);
+            if (nexaIsSliceType(recvT)) {
+                const std::string who = exprRootVarName(c.children[0]);
+                const std::string xs = who.empty() ? std::string("the list") : who;
+                semError(c, "." + c.value + "() changes " + xs + " in place and gives nothing back, so it has no value here"
+                            " -- call it on a line of its own, then use " + xs);
+            }
+            semError(c, "." + c.value + "() gives nothing back (it has no return value), so it has no value here");
+        }
+        semError(c, "'" + c.value + "' gives nothing back (it has no return value), so it has no value here"
+                    " -- call it on a line of its own, or give it a return type and a return");
+    }
+    static bool semValueChildren(AstNode::Type t) {
+        switch (t) {
+            case AstNode::Type::Return:
+            case AstNode::Type::FnCall:
+            case AstNode::Type::StrMethod:
+            case AstNode::Type::ExprCall:
+            case AstNode::Type::ExprAdd: case AstNode::Type::ExprSub: case AstNode::Type::ExprMul:
+            case AstNode::Type::ExprDiv: case AstNode::Type::ExprMod: case AstNode::Type::ExprBitAnd:
+            case AstNode::Type::ExprBitOr: case AstNode::Type::ExprBitXor: case AstNode::Type::ExprShl:
+            case AstNode::Type::ExprShr: case AstNode::Type::ExprBitNot:
+            case AstNode::Type::ExprArrayLiteral: case AstNode::Type::ExprArrayIndex: case AstNode::Type::ExprSlice:
+            case AstNode::Type::ExprMapLiteral: case AstNode::Type::ExprCast: case AstNode::Type::ExprMember:
+            case AstNode::Type::CondEq: case AstNode::Type::CondNe: case AstNode::Type::CondLt:
+            case AstNode::Type::CondGt: case AstNode::Type::CondLe: case AstNode::Type::CondGe:
+            case AstNode::Type::CondAnd: case AstNode::Type::CondOr: case AstNode::Type::CondNot:
+            case AstNode::Type::ExprLen: case AstNode::Type::ExprStructLit:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     void semExpr(const AstNode& e) {
         semNoteLoc(e);
+        if (e.type == AstNode::Type::FnCall && e.initValue.empty() && !fnOverloadSlots_.empty() &&
+            lookupNexaDecl(e.value).empty() && namedFnSlotCount(e.value, e.srcFile) == 1) {
+            // The callee's parameter types, when it has one version and they are plain.
+            const AstNode* callee = nullptr;
+            for (const FnOverloadSlot& s : fnOverloadSlots_) {
+                if (s.name == e.value && (ast_[s.astIndex].isExtern || sameFileScope(e.value, e.srcFile))) {
+                    callee = &ast_[s.astIndex];
+                }
+            }
+            if (callee && !fnHasShapeParams(*callee) && !fnHasTypeParams(*callee)) {
+                for (size_t i = 0; i < e.children.size() && i < callee->paramNames.size(); i++) {
+                    semPickOverload(e.children[i], canonicalParamType(*callee, i));
+                }
+            }
+        }
+        if (e.type == AstNode::Type::ExprVarRef && !fnOverloadSlots_.empty() && lookupNexaDecl(e.value).empty() &&
+            !overloadPick_.count(&e) && namedFnSlotCount(e.value, e.srcFile) > 1) {
+            semError(e, "'" + e.value + "' has more than one version, so as a value it needs its type written where it "
+                        "goes: let f: fn(int): int = " + e.value + ";");
+        }
+        if (semValueChildren(e.type)) {
+            for (const AstNode& c : e.children) semCheckGivesValue(c);
+        }
         if (e.type == AstNode::Type::FnCall && e.initValue == "." && !e.children.empty()) semFillSliceFnLambda(e);
         if (e.type == AstNode::Type::StrMethod) {
             semResolveStrMethod(e);
@@ -8571,6 +8799,11 @@ private:
                     if (arm.children.empty()) continue;
                     openMatchArm(ms, arm);
                     semMatchGuard(arm);
+                    if (arm.children[0].type == AstNode::Type::Throw) {
+                        semStmt(arm.children[0]);  // what it throws is text, as a throw statement's is
+                        closeMatchArm(ms, arm);
+                        continue;
+                    }
                     semExpr(arm.children[0]);
                     const std::string t = inferExprNexaType(arm.children[0]);
                     closeMatchArm(ms, arm);
@@ -8659,12 +8892,64 @@ private:
             case AstNode::Type::ExprAdd:
                 for (const AstNode& c : e.children) semExpr(c);
                 semCheckConcatOperands(e);
+                if (e.children.size() == 2) {
+                    semCheckSliceAdd(e, inferExprNexaType(e.children[0]), inferExprNexaType(e.children[1]), false);
+                }
                 break;
             default:
                 for (const AstNode& c : e.children) semExpr(c);
                 semCheckBuiltinArgTypes(e);
                 break;
         }
+    }
+
+    // xs += ys: ys's elements on the end of xs, by push_back, which nearly every program
+    // already has (vector's range insert was ~1KB more). Room is made first, at least
+    // doubling as push does -- a reserve to the exact size would make a loop of appends
+    // quadratic -- so nothing moves during the copy and xs += xs reads its own elements
+    // safely, up to the length it had.
+    static std::string sliceAppendStmt(const std::string& lhs, const std::string& rhs) {
+        return "{ auto& __a = " + lhs + "; const auto& __b = " + rhs + "; size_t __n = __b.size(), __m = __a.size() + __n;"
+               " if (__a.capacity() < __m) __a.reserve(__m > 2 * __a.capacity() ? __m : 2 * __a.capacity());"
+               " for (size_t __i = 0; __i < __n; __i++) __a.push_back(__b[__i]); }";
+    }
+
+    // xs += [a, b]: each element pushed, with no list made for them on the way (a
+    // temporary made the append 7x slower than two pushes in a loop); any other list,
+    // sliceAppendStmt.
+    std::string sliceAppendCpp(const std::string& lhs, const AstNode& rhs, const std::map<std::string, std::string>& varMap,
+                               const std::map<std::string, bool>& varIsString, const std::map<std::string, bool>& varIsFloat,
+                               const std::map<std::string, bool>& varIsChar, const std::map<std::string, bool>& varIsBool) {
+        if (rhs.type != AstNode::Type::ExprArrayLiteral || rhs.children.empty()) {
+            return sliceAppendStmt(lhs, emitExpr(rhs, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool));
+        }
+        std::string s = "{ auto& __a = " + lhs + ";";
+        for (const AstNode& el : rhs.children) {
+            s += " __a.push_back(" + emitExpr(el, varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool) + ");";
+        }
+        return s + " }";
+    }
+
+    // xs + ys and xs += ys join two lists of the same kind; anything else on a list is
+    // said here, not left to the C++ compiler.
+    void semCheckSliceAdd(const AstNode& at, const std::string& t0, const std::string& t1, bool assign) {
+        if (!nexaIsSliceType(t0) && !nexaIsSliceType(t1)) return;
+        if (t0 == "string" || t1 == "string") return;  // semCheckConcatOperands says it
+        if (t0.empty() || t1.empty()) return;
+        if (nexaIsSliceType(t0) && nexaIsSliceType(t1)) {
+            if (t0 == t1) return;
+            // Numbers that fit the left list's kind, as push takes them: [1.5] + [2].
+            const std::string e0 = nexaSliceElem(t0), e1 = nexaSliceElem(t1);
+            if (nexaIsNumericIntType(e1) && nexaIsFloatType(e0)) return;
+            semError(at, "+ joins two lists of the same kind, and these are " + nexaTypeForMessage(t0) + " and " +
+                             nexaTypeForMessage(t1));
+        }
+        if (nexaIsSliceType(t0)) {
+            semError(at, std::string(assign ? "+= on a list adds another list" : "+ on a list joins another list") +
+                             ", and this is " + withArticle(nexaTypeForMessage(t1)) +
+                             " -- to add one element, use .push(" + "x" + ")");
+        }
+        semError(at, "+ joins two lists, and the left side is " + withArticle(nexaTypeForMessage(t0)));
     }
 
     // `"total: " + p` -- or f"{p}", which is the same + -- where p is a struct, a slice,
@@ -12450,7 +12735,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 const std::string& op = child.value;
                 if (op == "=") out << indent << lhs << " = " << rhs << ";\n";
                 else if (op == "+=") {
-                    if (child.children[0].type == AstNode::Type::ExprMember && !child.children[0].children.empty() &&
+                    if (nexaIsSliceType(inferExprNexaType(child.children[0]))) {
+                        out << indent << sliceAppendCpp(lhs, child.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool) << "\n";
+                    } else if (child.children[0].type == AstNode::Type::ExprMember && !child.children[0].children.empty() &&
                         fieldTypeOfMemberExpr(child.children[0]) == "string") {
                         out << indent << lhs << " += " << emitConcatOperand(child.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool) << ";\n";
                     } else {
@@ -12543,7 +12830,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     throw std::runtime_error("Cannot assign to const variable '" + child.value + "'");
                 }
                 std::string v = cppVarName(varMap, child.value);
-                if (varIsString.count(child.value) && varIsString.at(child.value)) {
+                if (nexaIsSliceType(lookupNexaDecl(child.value))) {
+                    out << indent << sliceAppendCpp(v, child.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool) << "\n";
+                } else if (varIsString.count(child.value) && varIsString.at(child.value)) {
                     // `s += x` appends in place. Emitting `s = s + x` instead built a whole
                     // new string every time, which turns the ordinary "build a string in a
                     // loop" into quadratic work. A struct field (`p.label += x`) has always
@@ -12791,8 +13080,14 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 } else if (forInElementIsString(child.children[0])) {
                     elemT = "string";
                 }
-                if (kv && !mapKeys) {
-                    throw std::runtime_error("for (k, v in ...) requires a map");
+                // for (i, x in xs): i is the index, x the element, as for (k, v in m).
+                const bool indexed = kv && !mapKeys && (nexaIsSliceType(collT) || collT == "string");
+                if (kv && !mapKeys && !indexed) {
+                    throw std::runtime_error("for (a, b in ...) needs a map, a list or a string");
+                }
+                if (indexed) {
+                    mapValT = elemT;
+                    elemT = "int";
                 }
                 // Evaluate collection before binding the loop variable (avoids shadowing).
                 std::string collExpr = emitExpr(child.children[0], varMap, &varIsString, &varIsFloat, &varIsChar, &varIsBool);
@@ -12859,6 +13154,13 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                         out << indent << "        " << (copy ? "" : "const ") << nexaTypeToCpp(mapValT)
                             << (copy ? " " : "& ") << loopVal << " = __nexa_kv.second;\n";
                     }
+                } else if (indexed) {
+                    const bool copy = ownCopy(valueName, mapValT);
+                    out << indent << "    const " << nexaTypeToCpp(collT) << holdAs << collTmp << " = " << collExpr << ";\n";
+                    out << indent << "    for (size_t __nexa_ix = 0; __nexa_ix < " << collTmp << ".size(); __nexa_ix++) {\n";
+                    out << indent << "        int " << loopVar << " = (int)__nexa_ix;\n";
+                    out << indent << "        " << (copy ? "" : "const ") << nexaTypeToCpp(mapValT)
+                        << (copy ? " " : "& ") << loopVal << " = " << collTmp << "[__nexa_ix];\n";
                 } else {
                     const std::string heldT = nexaIsSliceType(collT) || collT == "string" ? collT : ("[]" + elemT);
                     const bool copy = ownCopy(child.value, elemT);
@@ -13532,6 +13834,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
 
     std::string inferMatchArmType(const MatchScrut& ms, const AstNode& arm) const {
         if (arm.children.empty()) return std::string();
+        if (arm.children[0].type == AstNode::Type::Throw) return std::string();  // gives no value
         openMatchArm(ms, arm);
         std::string t = inferExprNexaType(arm.children[0]);
         closeMatchArm(ms, arm);
@@ -13945,6 +14248,25 @@ static std::string __nexa_show(const std::map<K, V>& m) {
     //   ({ auto&& __nexa_m0 = s; (__nexa_m0.__tag == 0) ? (r * r) : (0.0); })
     // The scrutinee is read once; the arms are a chain of ?: on their tests, the last arm
     // (or _) the final else -- the semantic pass has already proved the arms cover it.
+    // One arm's value; `None => throw "x"` is the throw, then a value of the match's type
+    // that is never reached -- a ?: needs one on each side.
+    std::string emitMatchArmValue(const AstNode& m, const AstNode& v, const std::map<std::string, std::string>& varMap,
+                                  const std::map<std::string, bool>* varIsString,
+                                  const std::map<std::string, bool>* varIsFloat,
+                                  const std::map<std::string, bool>* varIsChar,
+                                  const std::map<std::string, bool>* varIsBool) {
+        if (v.type != AstNode::Type::Throw) return emitExpr(v, varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+        if (v.children.empty()) throw std::runtime_error("internal: throw without expression");
+        const std::string thrown = emitExpr(v.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+        const std::string none = nexaTypeToCpp(inferExprNexaType(m)) + "{}";
+        if (ownErrors_) {
+            if (inferExprNexaType(v.children[0]) != "string") ownErrorsReject_ = true;
+            return "({ __nexa_raise(" + thrown + "); /*__nexa_chk*/" + errPropagate() + " " + none + "; })";
+        }
+        if (inferExprNexaType(v.children[0]) == "string") return "({ throw std::runtime_error(" + thrown + "); " + none + "; })";
+        return "({ throw (" + thrown + "); " + none + "; })";
+    }
+
     std::string emitMatchValue(const AstNode& e, const std::map<std::string, std::string>& varMap,
                                const std::map<std::string, bool>* varIsString,
                                const std::map<std::string, bool>* varIsFloat,
@@ -13969,7 +14291,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             const std::vector<MatchBind> binds = matchArmBinds(ms, arm);
             if (binds.empty()) {
                 test = matchArmTest(ms, arm, sw, varMap, varIsString, varIsFloat, varIsChar, varIsBool);
-                v = emitExpr(arm.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
+                v = emitMatchArmValue(e, arm.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool);
             } else {
                 std::map<std::string, std::string> vm = varMap;
                 std::map<std::string, bool> vs = varIsString ? *varIsString : kNone;
@@ -13984,7 +14306,7 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                     vb[b.name] = b.type == "bool";
                 }
                 test = matchArmTest(ms, arm, sw, vm, &vs, &vf, &vc, &vb);
-                v = emitExpr(arm.children[0], vm, &vs, &vf, &vc, &vb);
+                v = emitMatchArmValue(e, arm.children[0], vm, &vs, &vf, &vc, &vb);
             }
             if (payload && arm.caseIsEnum) payloadEmit_.pop_back();
             closeMatchArm(ms, arm);
@@ -14607,7 +14929,10 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         varStructPop();
         nexaDeclStack_.pop_back();
         // Its body is a function body for the error tests in it (the scanner's 'M').
-        const std::string lam = std::string(atFileScope ? "[](" : "[&](") + sig + ") -> " + nexaTypeToCpp(ret) +
+        // One that outlives its function (escapingLambdas_) keeps copies of what it uses.
+        const bool escapes = !atFileScope && !bare && escapingLambdas_.count(&e) > 0;
+        const std::string lam = std::string(atFileScope ? "[](" : escapes ? "[=](" : "[&](") + sig +
+                                (escapes ? ") mutable -> " : ") -> ") + nexaTypeToCpp(ret) +
                                 (ownErr ? " /*__nexa_fnbody*/{\n" : " {\n") + body.str() + "}";
         if (ownErr && bare) return ownErrGuard(lam);
         return bare ? lam : nexaTypeToCpp(ty) + "(" + lam + ")";
@@ -15742,6 +16067,15 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 }
                 if (m == "count") {
                     // Non-overlapping, left to right, as replace() walks: "aaaa".count("aa") is 2.
+                    if (nexaIsSliceType(inferExprNexaType(e.children[0])) && e.children.size() == 2 &&
+                        nexaIsFnType(inferExprNexaType(e.children[1]))) {
+                        // xs.count(f) with f a function value: how many elements f says yes to.
+                        // A call through a value that may raise is tested where NexaC counts
+                        // those (valueCalls_); this one it did not, so C++'s exceptions.
+                        if (ownErrors_ && fnValuesThrow_) ownErrorsReject_ = true;
+                        return lamOpen() + " const auto& __nexa_v = " + heldList() + "; auto&& __nexa_f = " + A0 +
+                            "; int __nexa_c = 0; for (const auto& __nexa_e : __nexa_v) { if (__nexa_f(__nexa_e)) __nexa_c++; } return __nexa_c; })()";
+                    }
                     if (nexaIsSliceType(inferExprNexaType(e.children[0]))) {
                         return lamOpen() + " const auto& __nexa_v = " + heldList() + "; const auto& __nexa_x = " + A0 +
                             "; int __nexa_c = 0; for (const auto& __nexa_e : __nexa_v) { if (__nexa_e == __nexa_x) __nexa_c++; } return __nexa_c; })()";
@@ -15846,8 +16180,16 @@ static std::string __nexa_show(const std::map<K, V>& m) {
                 }
                 auto it = varMap.find(e.value);
                 if (it != varMap.end()) return it->second;
+                if (!overloadPick_.empty()) {
+                    auto pk = overloadPick_.find(&e);
+                    if (pk != overloadPick_.end()) return cppFnUseName(pk->second);
+                }
                 if (lookupNexaDecl(e.value).empty() && !uniqueNamedFnType(e.value, e.srcFile).empty()) {
                     return cppFnUseName(uniqueNamedFnSlot(e.value, e.srcFile));
+                }
+                if (lookupNexaDecl(e.value).empty() && namedFnSlotCount(e.value, e.srcFile) > 1) {
+                    throw std::runtime_error("'" + e.value + "' has more than one version, so as a value it needs its "
+                        "type written where it goes: let f: fn(int): int = " + e.value + ";");
                 }
                 return e.value;
             }
@@ -16005,6 +16347,15 @@ static std::string __nexa_show(const std::map<K, V>& m) {
             case AstNode::Type::FnCall:
                 return emitFnCallCpp(e, varMap, varIsString, varIsFloat, varIsChar, varIsBool);
             case AstNode::Type::ExprAdd:
+                if (e.children.size() == 2 && nexaIsSliceType(inferExprNexaType(e.children[0])) &&
+                    nexaIsSliceType(inferExprNexaType(e.children[1]))) {
+                    // xs + ys: a new list, xs's elements and then ys's.
+                    return std::string(emitAtFileScope_ ? "([]() { " : "([&]() { ") + "auto __r = " +
+                           nexaTypeToCpp(inferExprNexaType(e.children[0])) + "(" +
+                           emitExpr(e.children[0], varMap, varIsString, varIsFloat, varIsChar, varIsBool) +
+                           "); const auto& __b = " + emitExpr(e.children[1], varMap, varIsString, varIsFloat, varIsChar, varIsBool) +
+                           "; __r.reserve(__r.size() + __b.size()); for (const auto& __x : __b) __r.push_back(__x); return __r; })()";
+                }
                 if (exprIsString(e, vIsStr)) {
                     const std::map<std::string, bool>& vFl = varIsFloat ? *varIsFloat : kEmptyTypeMap;
                     const std::map<std::string, bool>& vCh = varIsChar ? *varIsChar : kEmptyTypeMap;
@@ -16877,6 +17228,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         if (exprIsFloat(child, varIsFloat) || nexaIsFloatType(inferExprNexaType(child))) return "__nexa_sv_g(" + E() + ")";
         if (exprIsChar(child, varIsChar)) return "__nexa_sv_c(" + E() + ")";
         if (exprIsBool(child, varIsBool)) return "((" + E() + ") ? \"true\" : \"false\")";
+        // A plain enum is its number, as io.println(c) prints it (C++'s enum class has no
+        // conversion of its own); one with fields is refused before here.
+        if (inferExprNexaType(child).rfind("enum:", 0) == 0) return "__nexa_sv_n(static_cast<int>(" + E() + "))";
         return "__nexa_sv_n(" + E() + ")";
     }
 
@@ -16933,6 +17287,9 @@ static std::string __nexa_show(const std::map<K, V>& m) {
         if (exprIsBool(child, varIsBool)) {
             std::string v = emitExpr(child, varMap, pStr, pFl, pCh, pBo);
             return "std::string(" + v + " ? \"true\" : \"false\")";
+        }
+        if (inferExprNexaType(child).rfind("enum:", 0) == 0) {
+            return "std::to_string(static_cast<int>(" + emitExpr(child, varMap, pStr, pFl, pCh, pBo) + "))";
         }
         return "std::to_string(" + emitExpr(child, varMap, pStr, pFl, pCh, pBo) + ")";
     }

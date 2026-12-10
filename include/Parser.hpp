@@ -3277,6 +3277,21 @@ private:
             pos_ + 1 < tokens_.size() && tokens_[pos_ + 1].type == TokenType::LBrace) {
             return true;
         }
+        // Box[int] { v: 3 }: a struct that names a type, with the type written out.
+        if (structTypeParams_.count(peek().value) && pos_ + 1 < tokens_.size() &&
+            tokens_[pos_ + 1].type == TokenType::LBracket) {
+            int depth = 0;
+            for (size_t i = pos_ + 1; i < tokens_.size(); i++) {
+                const TokenType t = tokens_[i].type;
+                if (t == TokenType::LBracket) depth++;
+                else if (t == TokenType::RBracket && --depth == 0) {
+                    return i + 1 < tokens_.size() && tokens_[i + 1].type == TokenType::LBrace;
+                } else if (t == TokenType::Semicolon || t == TokenType::LBrace || t == TokenType::Eof) {
+                    return false;
+                }
+            }
+            return false;
+        }
         if (!isFilePrefix(peek().value) || pos_ + 3 >= tokens_.size()) return false;
         return tokens_[pos_ + 1].type == TokenType::Dot &&
                tokens_[pos_ + 2].type == TokenType::Identifier &&
@@ -4106,9 +4121,39 @@ private:
             if (!match(TokenType::FatArrow)) {
                 throw std::runtime_error("Expected '=>' in match arm at line " + std::to_string(peek().line));
             }
-            if (!match(TokenType::LBrace)) {
-                throw std::runtime_error("Expected '{' after '=>' in match arm at line " + std::to_string(peek().line));
+            if (peek().type != TokenType::LBrace) {
+                // Pattern => one statement: Some(v) => io.println(v), -- it ends at the ','
+                // or ';' after it, or at the match's '}', and reads as if it were in { }.
+                size_t end = pos_;
+                int depth = 0;
+                for (; end < tokens_.size(); end++) {
+                    const TokenType t = tokens_[end].type;
+                    if (t == TokenType::LParen || t == TokenType::LBracket || t == TokenType::LBrace) {
+                        depth++;
+                    } else if (t == TokenType::RParen || t == TokenType::RBracket || t == TokenType::RBrace) {
+                        if (depth == 0) break;
+                        depth--;
+                    } else if (depth == 0 && (t == TokenType::Comma || t == TokenType::Semicolon || t == TokenType::Eof)) {
+                        break;
+                    }
+                }
+                if (end >= tokens_.size() || tokens_[end].type == TokenType::Eof ||
+                    tokens_[end].type == TokenType::RParen || tokens_[end].type == TokenType::RBracket) {
+                    throw std::runtime_error("Expected '{' or a statement after '=>' in match arm at line " +
+                                             std::to_string(peek().line));
+                }
+                if (tokens_[end].type == TokenType::Comma) {
+                    tokens_[end].type = TokenType::Semicolon;
+                    tokens_[end].value = ";";
+                } else if (tokens_[end].type == TokenType::RBrace) {
+                    tokens_.insert(tokens_.begin() + static_cast<std::ptrdiff_t>(end),
+                                   Token{TokenType::Semicolon, ";", tokens_[end].line});
+                }
+                arm.children = parseBody().children;
+                matchNode.children.push_back(arm);
+                continue;
             }
+            advance();  // '{'
             arm.children = parseSwitchBody();
             if (!match(TokenType::RBrace)) {
                 throw std::runtime_error("Expected '}' at end of match arm at line " + std::to_string(peek().line));
@@ -4151,7 +4196,17 @@ private:
                     "not a { block }; to run statements in an arm, write the match as a statement, at line " +
                     std::to_string(peek().line));
             }
-            arm.children.push_back(parseValueExpr());
+            if (peek().type == TokenType::Throw) {
+                // None => throw "no value": the arm gives nothing, it leaves with an error.
+                const size_t tl = peek().line;
+                advance();
+                AstNode thrown{AstNode::Type::Throw, "", {}};
+                thrown.children.push_back(parseValueExpr());
+                stampSourceLoc(thrown, tl);
+                arm.children.push_back(std::move(thrown));
+            } else {
+                arm.children.push_back(parseValueExpr());
+            }
             matchNode.children.push_back(arm);
             if (!match(TokenType::Comma)) break;
         }
@@ -4210,11 +4265,14 @@ private:
             advance();
             return true;
         };
-        // One name in braces: Ok { v }, Err { e }.
-        auto bindings = [&]() {
-            if (peek().type != TokenType::LBrace) return;
+        // One name in braces: Ok { v }, Err { e }. The one-value arms -- Some, Ok, Err --
+        // also take it in parentheses, the way the value is made: Some(v) =>.
+        auto bindings = [&](bool parens = false) {
+            const bool paren = parens && peek().type == TokenType::LParen;
+            if (peek().type != TokenType::LBrace && !paren) return;
+            const TokenType close = paren ? TokenType::RParen : TokenType::RBrace;
             advance();
-            while (pos_ < tokens_.size() && peek().type != TokenType::RBrace) {
+            while (pos_ < tokens_.size() && peek().type != close) {
                 if (peek().type != TokenType::Identifier) {
                     throw std::runtime_error("Expected field name in match arm at line " + std::to_string(peek().line));
                 }
@@ -4222,8 +4280,14 @@ private:
                 advance();
                 if (peek().type == TokenType::Comma) advance();
             }
-            if (!match(TokenType::RBrace)) {
-                throw std::runtime_error("Expected '}' after match arm fields at line " + std::to_string(peek().line));
+            if (paren && arm.paramNames.size() != 1) {
+                const std::string who = arm.initValue.empty() ? arm.value : arm.initValue;
+                throw std::runtime_error(who + "(v) takes one name, for the value it holds, at line " +
+                                         std::to_string(peek().line));
+            }
+            if (!match(close)) {
+                throw std::runtime_error(std::string("Expected '") + (paren ? ")" : "}") +
+                                         "' after match arm fields at line " + std::to_string(peek().line));
             }
         };
         // A value, or a range of ints or chars: 1..9 and 'a'..'z' take both ends; 10.. is
@@ -4278,7 +4342,7 @@ private:
                    !(pos_ + 1 < tokens_.size() && tokens_[pos_ + 1].type == TokenType::Dot)) {
             arm.value = peek().value;
             advance();
-            bindings();
+            bindings(true);
         } else if (peek().type == TokenType::Identifier && (peek().value == "Some" || peek().value == "None") &&
                    !(pos_ + 1 < tokens_.size() && tokens_[pos_ + 1].type == TokenType::Dot)) {
             // Some, Some { v } and None: Option.Some and Option.None, the one value named as you like.
@@ -4287,7 +4351,7 @@ private:
             arm.value = "Option";
             arm.initValue = peek().value;
             advance();
-            bindings();
+            bindings(arm.initValue == "Some");
         } else if (peek().type == TokenType::Identifier) {
             // Enum.Variant or Enum.Variant { field1, field2 }. Parsed by hand: parseFactor()
             // would read { field } as a payload literal (fieldName: value).
@@ -4829,6 +4893,12 @@ private:
                     }
                     if (!match(TokenType::RParen)) {
                         throw std::runtime_error("Expected ')' after ." + m + "(...) at line " + std::to_string(peek().line));
+                    }
+                    // xs.count(fn (x) { ... }): how many f says yes to -- a slice function,
+                    // as xs.any(f) is; no string's count takes a function.
+                    if (m == "count" && call.children.size() == 2 && call.children[1].type == AstNode::Type::ExprLambda) {
+                        call.type = AstNode::Type::FnCall;
+                        call.initValue = ".";
                     }
                     cur = std::move(call);
                     continue;

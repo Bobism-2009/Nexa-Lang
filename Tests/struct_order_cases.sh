@@ -181,8 +181,9 @@ struct Item { box: Box; }
 fn main(): int { return 0; }' \
 "contains Item by value"
 
-expect_has "a struct cannot contain a list of itself" \
-'struct Node { kids: []Node; }
+# A list of itself is a tree, and allowed (workaround_cases); a map of itself is not.
+expect_has "a struct cannot contain a map of itself" \
+'struct Node { kids: map[string]Node; }
 fn main(): int { return 0; }' \
 "contains Node by value"
 

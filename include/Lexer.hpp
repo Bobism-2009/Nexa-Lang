@@ -909,25 +909,94 @@ private:
         }
     }
 
+    // Digits of one kind, with single _ between two of them (1_000_000) left out
+    // of the text: the emitted C++ and every later reader see plain digits.
+    template <class IsDigitFn>
+    void scanDigitRun(std::string& text, IsDigitFn isD) {
+        while (pos_ < source_.size()) {
+            const char c = source_[pos_];
+            if (isD(c)) {
+                text += c;
+                pos_++;
+            } else if (c == '_' && !text.empty() && isD(text.back()) && pos_ + 1 < source_.size() &&
+                       isD(source_[pos_ + 1])) {
+                pos_++;
+            } else {
+                break;
+            }
+        }
+    }
+
+    // e3, E-2, e+10 after a float's digits; only when a digit follows, so 2em stays 2 em.
+    bool scanExponent(std::string& text) {
+        if (pos_ >= source_.size() || (source_[pos_] != 'e' && source_[pos_] != 'E')) return false;
+        size_t k = pos_ + 1;
+        if (k < source_.size() && (source_[k] == '+' || source_[k] == '-')) k++;
+        if (k >= source_.size() || !isDigit(source_[k])) return false;
+        text.append(source_, pos_, k - pos_);
+        pos_ = k;
+        scanDigitRun(text, isDigit);
+        return true;
+    }
+
     Token scanNumber() {
-        size_t start = pos_;
         size_t startLine = line_;
-        if (source_[pos_] == '-') pos_++;
+        std::string text;
+        if (source_[pos_] == '-') {
+            text += '-';
+            pos_++;
+        }
+        auto isHex = [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; };
         if (pos_ < source_.size() && source_[pos_] == '0' && pos_ + 1 < source_.size() &&
             (source_[pos_ + 1] == 'x' || source_[pos_ + 1] == 'X')) {
+            text.append(source_, pos_, 2);
             pos_ += 2;
-            while (pos_ < source_.size() && std::isxdigit(static_cast<unsigned char>(source_[pos_]))) pos_++;
-            std::string text = source_.substr(start, pos_ - start);
+            scanDigitRun(text, isHex);
             checkIntegerRange(text, startLine);
             return {TokenType::Number, text, startLine};
         }
-        while (pos_ < source_.size() && isDigit(source_[pos_])) pos_++;
-        if (pos_ < source_.size() && source_[pos_] == '.' && pos_ + 1 < source_.size() && isDigit(source_[pos_ + 1])) {
-            pos_++;
-            while (pos_ < source_.size() && isDigit(source_[pos_])) pos_++;
-            return {TokenType::Float, source_.substr(start, pos_ - start), startLine};
+        if (pos_ < source_.size() && source_[pos_] == '0' && pos_ + 1 < source_.size() &&
+            (source_[pos_ + 1] == 'b' || source_[pos_ + 1] == 'B')) {
+            // 0b101: written out as the same number in hex, which C++ types the way it
+            // types any non-decimal literal and every reader of the text already parses.
+            pos_ += 2;
+            std::string bits;
+            scanDigitRun(bits, [](char c) { return c == '0' || c == '1'; });
+            if (bits.empty() || (pos_ < source_.size() && isDigit(source_[pos_]))) {
+                fail("Binary literal '" + text + "0b" + bits +
+                         (pos_ < source_.size() && isDigit(source_[pos_]) ? std::string(1, source_[pos_]) : "") +
+                         "' takes only the digits 0 and 1",
+                     startLine);
+            }
+            size_t first = bits.find('1');
+            if (first == std::string::npos) first = bits.size() - 1;
+            bits = bits.substr(first);
+            if (bits.size() > 64) {
+                fail("Integer literal '" + text + "0b" + bits + "' is out of range for a 64-bit integer", startLine);
+            }
+            std::string hex;
+            const size_t lead = bits.size() % 4;
+            for (size_t i = 0; i < bits.size();) {
+                const size_t n = (i == 0 && lead) ? lead : 4;
+                int v = 0;
+                for (size_t j = 0; j < n; j++) v = v * 2 + (bits[i + j] - '0');
+                hex += "0123456789abcdef"[v];
+                i += n;
+            }
+            text += "0x" + hex;
+            checkIntegerRange(text, startLine);
+            return {TokenType::Number, text, startLine};
         }
-        std::string text = source_.substr(start, pos_ - start);
+        scanDigitRun(text, isDigit);
+        bool isFloat = false;
+        if (pos_ < source_.size() && source_[pos_] == '.' && pos_ + 1 < source_.size() && isDigit(source_[pos_ + 1])) {
+            text += '.';
+            pos_++;
+            scanDigitRun(text, isDigit);
+            isFloat = true;
+        }
+        if (scanExponent(text)) isFloat = true;
+        if (isFloat) return {TokenType::Float, text, startLine};
         checkIntegerRange(text, startLine);
         return {TokenType::Number, text, startLine};
     }
@@ -963,11 +1032,12 @@ private:
     }
 
     Token scanFloatFromDot() {
-        size_t start = pos_;
         size_t startLine = line_;
+        std::string text = "0.";
         pos_++;
-        while (pos_ < source_.size() && isDigit(source_[pos_])) pos_++;
-        return {TokenType::Float, "0" + source_.substr(start, pos_ - start), startLine};
+        scanDigitRun(text, isDigit);
+        scanExponent(text);
+        return {TokenType::Float, text, startLine};
     }
 };
 
