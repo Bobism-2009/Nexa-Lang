@@ -1,0 +1,14 @@
+// os.used_mem / os.peak_mem: the RAM this program holds now, and the most it has held.
+#include <std/io>
+#include <std/os>
+
+fn main() {
+    let a = os.used_mem();
+    let big: []int;
+    for (i in 0..<20_000_000) { big.push(i); }
+    let b = os.used_mem();
+    let p = os.peak_mem();
+    io.println(a > 0, " ", b > a + 50_000_000, " ", p >= b);
+    big.clear();
+    io.println(os.used_mem() <= os.peak_mem());
+}

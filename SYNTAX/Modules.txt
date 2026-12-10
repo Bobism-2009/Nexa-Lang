@@ -112,6 +112,10 @@ ARGUMENT TYPES
   os.total_mem()    - Physical RAM in bytes (size_t)
   os.avail_mem()    - Available physical RAM in bytes (size_t)
   os.page_size()    - OS memory page size in bytes (int)
+  os.used_mem()     - RAM this program holds now, in bytes (size_t): its working set on
+                      Windows, resident size on Linux/macOS. 0 where the system can't say.
+  os.peak_mem()     - The most RAM this program has held since it started (size_t).
+                      if (os.used_mem() > 500_000_000) { cache.clear(); }
   os.uptime()       - Seconds since boot (int)
   os.shell()        - Default shell path (COMSPEC / SHELL)
   os.newline()      - Native line ending ("\r\n" on Windows, "\n" elsewhere)

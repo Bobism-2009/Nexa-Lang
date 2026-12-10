@@ -277,6 +277,7 @@ need no include at all. NexaC --help core.)HELP" },
             os.platform()  os.arch()  os.endian()  os.isatty()
             os.executable()  os.exe_dir()  os.getprocessid() / os.getpid()
   machine   os.cpu_count()  os.total_mem()  os.avail_mem()  os.page_size()
+            os.used_mem()  os.peak_mem()   this program's RAM, now and at most
             os.uptime()  os.shell()  os.newline()  os.path_sep()
   places    os.cwd()  os.chdir(p)  os.tempdir()  os.which(name)
             os.config_dir()  os.cache_dir()  os.desktop()

@@ -75,6 +75,7 @@ public:
         bool osWhich = false;
         bool osCwd = false;
         bool osInfo = false;
+        bool osMem = false;  // os.used_mem / os.peak_mem: this program's own RAM
         bool osExit = false;
         bool osHostname = false;
         bool osLocalIp = false;
@@ -1410,6 +1411,62 @@ static std::string __nexa_os_local_ip() {
             out += "  return SetCurrentDirectoryA(path.c_str()) ? 1 : 0;\n";
             out += "#else\n";
             out += "  return chdir(path.c_str()) == 0 ? 1 : 0;\n";
+            out += "#endif\n";
+            out += "}\n";
+        }
+        if (hasOs() && usage.osMem) {
+            // The RAM this program holds now (its working set / resident size) and the most
+            // it has held. 0 where the system cannot say.
+            out += "#include <cstddef>\n";
+            out += "#if defined(NEXA_WASM)\n";
+            out += "#ifdef __EMSCRIPTEN__\n#include <emscripten.h>\n#endif\n";
+            out += "#elif defined(_WIN32)\n#include <windows.h>\n#include <psapi.h>\n";
+            out += "#elif defined(__APPLE__)\n#include <sys/resource.h>\n#include <mach/mach.h>\n";
+            out += "#else\n#include <sys/resource.h>\n#include <fcntl.h>\n#include <unistd.h>\n#endif\n";
+            out += "static std::size_t __nexa_os_used_mem() {\n";
+            out += "#if defined(NEXA_WASM)\n";
+            out += "#ifdef __EMSCRIPTEN__\n";
+            out += "  return (std::size_t)EM_ASM_INT({ return HEAP8.length; });\n";
+            out += "#else\n";
+            out += "  return (std::size_t)(__builtin_wasm_memory_size(0) * 65536u);\n";
+            out += "#endif\n";
+            out += "#elif defined(_WIN32)\n";
+            out += "  PROCESS_MEMORY_COUNTERS pmc;\n";
+            out += "  if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return 0;\n";
+            out += "  return (std::size_t)pmc.WorkingSetSize;\n";
+            out += "#elif defined(__APPLE__)\n";
+            out += "  mach_task_basic_info_data_t ti; mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;\n";
+            out += "  if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&ti, &n) != KERN_SUCCESS) return 0;\n";
+            out += "  return (std::size_t)ti.resident_size;\n";
+            out += "#elif defined(__linux__)\n";
+            // statm's second number is the resident pages. read(), not stdio: one small file.
+            out += "  char b[128]; int fd = open(\"/proc/self/statm\", O_RDONLY);\n";
+            out += "  if (fd < 0) return 0;\n";
+            out += "  long n = read(fd, b, sizeof(b) - 1); close(fd);\n";
+            out += "  if (n <= 0) return 0;\n";
+            out += "  b[n] = 0; const char* p = b;\n";
+            out += "  while (*p && *p != ' ') p++;\n";
+            out += "  std::size_t pages = 0;\n";
+            out += "  for (p++; *p >= '0' && *p <= '9'; p++) pages = pages * 10 + (std::size_t)(*p - '0');\n";
+            out += "  return pages * (std::size_t)getpagesize();\n";
+            out += "#else\n";
+            out += "  return 0;\n";
+            out += "#endif\n";
+            out += "}\n";
+            out += "static std::size_t __nexa_os_peak_mem() {\n";
+            out += "#if defined(NEXA_WASM)\n";
+            out += "  return __nexa_os_used_mem();\n";  // wasm memory only grows
+            out += "#elif defined(_WIN32)\n";
+            out += "  PROCESS_MEMORY_COUNTERS pmc;\n";
+            out += "  if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return 0;\n";
+            out += "  return (std::size_t)pmc.PeakWorkingSetSize;\n";
+            out += "#else\n";
+            out += "  struct rusage ru; if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;\n";
+            out += "#ifdef __APPLE__\n";
+            out += "  return (std::size_t)ru.ru_maxrss;\n";  // bytes on macOS
+            out += "#else\n";
+            out += "  return (std::size_t)ru.ru_maxrss * 1024u;\n";  // KB elsewhere
+            out += "#endif\n";
             out += "#endif\n";
             out += "}\n";
         }
@@ -3130,7 +3187,7 @@ static __nexa_mutex_t* __nexa_mutex_at(int id) {
         all.osSave = true;
         all.osPlay = true;
         all.osSpawn = true;
-        all.osTempDir = all.osArch = all.osCpuCount = all.osWhich = all.osCwd = all.osInfo = true;
+        all.osTempDir = all.osArch = all.osCpuCount = all.osWhich = all.osCwd = all.osInfo = all.osMem = true;
         all.osExit = all.osHostname = all.osUsername = all.osHome = all.osSetenv = true;
         all.file = all.fileIo = all.fileWrite = all.fileRead = all.fileFs = all.random = all.math = all.time = all.timeSleep = all.timeChrono = all.timeWall = all.timeCalendar = all.timeFormat = all.thread = all.dll = true;
         all.physicsQuery = all.physicsBody = all.physicsMesh = all.physicsSquish = all.physicsCloth = true;

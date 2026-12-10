@@ -24,7 +24,7 @@
 #              built from + and one printed from it, and try / catch / throw (NexaC's own errors, with the .value()
 #              calls above caught too), and 0.1.18's: a returned closure, 1e2 / 0b11 / 1_000, xs.count(f), xs + ys
 #              and +=, for (i, x in xs), Some(v) and one-statement match arms, a throw arm, a tuple returned and
-#              taken apart, and an enum printed by name -- is
+#              taken apart, an enum printed by name, and os.used_mem / peak_mem -- is
 #              under 64KB, and prints
 #              exactly what the same program built without the slimming
 #              (NEXA_NO_SLIM=1) prints. It does not include std/gfx3d, so the
@@ -109,6 +109,7 @@ cat > "$WORK/every.nxa" <<'EOF'
 #include <std/file>
 #include <std/term>
 #include <std/inline>
+#include <std/os>
 
 #pragma once
 _Pragma("once")
@@ -193,7 +194,7 @@ fn main() {
     thread.lock(m);
     defer thread.unlock(m);
     sum += 1;
-    io.println(term.bold(term.color("ok", "green")), " ", term.underline("x"));
+    io.println(term.bold(term.color("ok", "green")), " ", term.underline("x"), " ", os.peak_mem() >= os.used_mem());
     // inline_asm!: nop is an instruction on every CPU, so this one builds anywhere.
     inline_asm!(inout sum) {
         nop
@@ -604,7 +605,7 @@ fi
 # section headers were dropped and musl built -Oz; 3,712 with "relro": false),
 # 5,388 on arm64. The
 # everyday program cannot throw, so it links libc++abi without exceptions and
-# no unwinder: 97.5KB on x86-64 (it was 132.7KB), 99.3KB on arm64, with the
+# no unwinder: 97.9KB on x86-64 (it was 132.7KB), 99.6KB on arm64, with the
 # 0.1.18 additions (93.9KB / 96.4KB before them). Skipped
 # where the target is not installed or no clang here can build it.
 for T in x86_64-linux arm64-linux; do

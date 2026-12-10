@@ -402,7 +402,10 @@ public:
                 case AstNode::Type::OsExecutable: cppUsage.osExeDir = true; break;
                 case AstNode::Type::OsCwd:
                 case AstNode::Type::OsChdir: cppUsage.osCwd = true; break;
-                case AstNode::Type::OsInfo: cppUsage.osInfo = true; break;
+                case AstNode::Type::OsInfo:
+                    if (n.value == "used_mem" || n.value == "peak_mem") cppUsage.osMem = true;
+                    else cppUsage.osInfo = true;
+                    break;
                 case AstNode::Type::OsExit: cppUsage.osExit = true; break;
                 case AstNode::Type::OsHostname: cppUsage.osHostname = true; break;
                 case AstNode::Type::OsLocalIp: cppUsage.osLocalIp = true; break;
@@ -860,7 +863,8 @@ public:
             if (typeMentionsSizeT(n.declType) || typeMentionsSizeT(n.fnReturnType) || typeMentionsSizeT(n.value)) {
                 needsCstddef = true;
             }
-            if (n.type == AstNode::Type::OsInfo && (n.value == "total_mem" || n.value == "avail_mem")) {
+            if (n.type == AstNode::Type::OsInfo && (n.value == "total_mem" || n.value == "avail_mem" ||
+                                                    n.value == "used_mem" || n.value == "peak_mem")) {
                 needsCstddef = true;
             }
             for (const std::string& pt : n.paramTypes) {
@@ -5891,7 +5895,7 @@ private:
                 return "string";
             case AstNode::Type::OsInfo: {
                 const std::string& m = e.value;
-                if (m == "total_mem" || m == "avail_mem") return "size_t";
+                if (m == "total_mem" || m == "avail_mem" || m == "used_mem" || m == "peak_mem") return "size_t";
                 if (m == "page_size" || m == "uptime" || m == "isatty") return "int";
                 if (m == "environ") return "[]string";
                 return "string";

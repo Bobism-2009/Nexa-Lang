@@ -5724,9 +5724,9 @@ private:
             "desktop, endian, env, environ, exe_dir, executable, exit, get_brightness, get_volume, getenv, getkey, "
             "getpid, getprocessid, hideconsolewindow, home, hostname, inject, inject_dll, isatty, keypressed, kill, "
             "lang, lock, logout, maximizeconsolewindow, messagebox, minimizeconsolewindow, mute, newline, notify, "
-            "page_size, path_sep, platform, reboot, set_brightness, set_volume, setenv, shell, showconsolewindow, "
+            "page_size, path_sep, peak_mem, platform, reboot, set_brightness, set_volume, setenv, shell, showconsolewindow, "
             "shutdown, spawn, spawn_at, spawn_wait, suspend, system, tempdir, toggle_mute, total_mem, type_text, "
-            "unmute, unsetenv, uptime, user, username, wait, which");
+            "unmute, unsetenv, uptime, used_mem, user, username, wait, which");
         return near.text();
     }
 
@@ -5997,7 +5997,8 @@ private:
             finishOsCall(requireSemicolon, peek().line);
             return {AstNode::Type::OsAllocConsole, "", {}};
         }
-        if (method == "total_mem" || method == "avail_mem" || method == "page_size" ||
+        if (method == "total_mem" || method == "avail_mem" || method == "used_mem" || method == "peak_mem" ||
+            method == "page_size" ||
             method == "uptime" || method == "shell" || method == "newline" ||
             method == "path_sep" || method == "lang" || method == "isatty" ||
             method == "environ" || method == "env" || method == "config_dir" ||
