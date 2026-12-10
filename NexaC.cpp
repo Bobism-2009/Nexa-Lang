@@ -28,7 +28,7 @@
 #include <sys/wait.h>
 #endif
 
-#define NEXAC_VERSION "0.1.17"
+#define NEXAC_VERSION "0.1.18"
 
 static std::string getExePath() {
 #ifdef __linux__

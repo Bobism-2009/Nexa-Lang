@@ -20,7 +20,7 @@
 
 | | |
 |---|---|
-| **Version** | 0.1.17 (`NexaC --version`) |
+| **Version** | 0.1.18 (`NexaC --version`) |
 | **Sources** | `*.nxa` |
 | **Pipeline** | Nexa → C++ → native binary, or **`--wasm`** → WebAssembly |
 | **Host tooling** | C++17 compiler on `PATH` |
