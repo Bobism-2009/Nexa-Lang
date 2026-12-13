@@ -1,0 +1,12 @@
+// A module spawns one of its own functions that takes no arguments.
+#include <std/thread>
+
+let spawned = 0;
+
+fn work() { spawned = 7; }
+
+fn start(): int {
+    let t = thread.spawn(work());
+    thread.join(t);
+    return spawned;
+}

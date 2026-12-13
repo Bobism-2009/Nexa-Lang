@@ -2308,6 +2308,11 @@ private:
             case AstNode::Type::FnCall:
                 if (n.initValue != ".") take(n.value);
                 break;
+            case AstNode::Type::ThreadSpawn:
+                // thread.spawn(job()) with no arguments keeps the bare name
+                // on the node itself rather than in a call child.
+                if (n.children.empty() && !n.value.empty()) take(n.value);
+                break;
             case AstNode::Type::ExprVarRef: {
                 // Option[int] as a type name in an expression (Option[int].None).
                 size_t br = n.value.find('[');

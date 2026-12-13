@@ -1,0 +1,8 @@
+// thread.spawn(f()) with no arguments inside an included file finds the
+// file's own f.
+#include <std/io>
+#include "modules/spawn_mod.nxa"
+
+fn main() {
+    io.println("spawned=" + spawn_mod.start());
+}
