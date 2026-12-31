@@ -254,6 +254,11 @@ OPTIONS
             included). LLVM's Windows installer has no MIPS backend; MSYS2's
             clang does.
             Targets live at github.com/Bobism-2009/Nexa-Targets.
+  --export-own    With --dll, --shared, --static-lib or --object: export the
+            functions of your own files only. Those of installed packages
+            (.nexa/packages) stay inside the library, and the ones it never
+            calls are left out. A plugin that includes a large package is much
+            smaller and builds several times faster.
   --no-console    Build Windows GUI .exe with no console window
   fn __init__() in a DLL/SO/dylib runs when the library is loaded. On Windows
             it runs on a thread started from DllMain, so the load returns first

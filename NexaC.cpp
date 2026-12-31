@@ -3300,6 +3300,7 @@ int main(int argc, char* argv[]) {
     std::string sourceCpp;
     bool sourceOnly = false;
     bool preserveNames = false;
+    bool exportOwn = false;               // --export-own: a library keeps its packages' functions to itself
     bool optimizeSize = false;
     bool debugBuild = false;  // -g -O0, no stripping, implies --preserve-names
     bool buildDll = false;   // mingw -> .dll
@@ -3365,6 +3366,8 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             emitKind = kind;
+        } else if (arg == "--export-own") {
+            exportOwn = true;
         } else if (arg == "--link") {
             if (i + 1 >= argc) {
                 std::cerr << "[Nexa] Error: --link requires a file (e.g. --link libfoo.a)\n";
@@ -3480,6 +3483,10 @@ int main(int argc, char* argv[]) {
     }
     if ((buildDll || buildShared) && buildWin) {
         std::cerr << "[Nexa] Error: --win cannot be used with --dll or --shared\n";
+        return 1;
+    }
+    if (exportOwn && !buildDll && !buildShared && !buildStaticLib && emitKind.empty()) {
+        std::cerr << "[Nexa] Error: --export-own says what a library exports; use it with --dll, --shared, --static-lib or --object\n";
         return 1;
     }
     if (noConsole && (buildDll || buildShared)) {
@@ -3860,6 +3867,7 @@ int main(int argc, char* argv[]) {
         auto transpiler = std::make_unique<nexa::Transpiler>(ast, modules, preserveNames || isLib || modules.hasInlineCpp(), isLib, cppTarget,
                                     debugBuild, absCppPath);  // library: preserve + export C names
         transpiler->setSizeT32(sizeT32);
+        transpiler->setExportOwn(exportOwn);
         // Name the source file the way parse errors do -- a transpile-stage
         // complaint is still about the program the user handed us.
         std::string cpp;
@@ -3870,6 +3878,7 @@ int main(int argc, char* argv[]) {
                                     preserveNames || isLib || modules.hasInlineCpp(), isLib, cppTarget,
                                     debugBuild, absCppPath);
                 transpiler->setSizeT32(sizeT32);
+                transpiler->setExportOwn(exportOwn);
                 transpiler->setOwnErrors(false);
                 cpp = transpiler->transpile();
             }
@@ -4554,27 +4563,37 @@ int main(int argc, char* argv[]) {
         // world's 1.5 s); loaded from a PCH it is a few milliseconds. Built once per
         // compiler, flags and header set -- by the very command the program is built with,
         // since clang refuses a PCH made with different options -- and kept in
-        // ~/.nexa/cache/pch. clang only (gcc's .gch works differently), and not with --link
-        // inputs, which the header build would try to compile. Anything that goes wrong
-        // costs nothing but the saving: no PCH, or one clang rejects, and the build is the
-        // one it always was.
+        // ~/.nexa/cache/pch. clang only (gcc's .gch works differently). --link inputs are left
+        // out of the header's command: they are for the linker, and the header build would try
+        // to compile them. Anything that goes wrong costs nothing but the saving: no PCH, or
+        // one clang rejects, and the build is the one it always was.
+        // A library has no slim runtime, but the same standard headers in front, after the
+        // NEXA_EXPORT macro, which they do not look at.
+        const bool pchLibrary = (buildDll || buildShared) && !sourceOnly && !debugBuild && !buildWasm && !buildTarget &&
+                                (cppTarget == nexa::CppTarget::Windows || cppTarget == nexa::CppTarget::Linux);
+        const std::vector<std::string> noLinkInputs;
         // The PCH for optimization flags o (and everything else this build has): its
         // -include-pch flag and file, or "" when there is none to be had.
         auto pchFor = [&](const std::string& o, std::string& file) -> std::string {
             std::string flag;
-            if (slimTarget && linkInputs.empty() && cxx.find("clang") != std::string::npos &&
+            if ((slimTarget || pchLibrary) && cxx.find("clang") != std::string::npos &&
                 std::getenv("NEXA_NO_PCH") == nullptr) {
                 std::string hdr;
                 size_t at = 0;
-                while (cpp.compare(at, 10, "#include <") == 0) {
+                if (pchLibrary) {
+                    // NEXA_EXPORT comes first: one #define, as written for a known target.
+                    if (cpp.compare(0, 20, "#define NEXA_EXPORT ") != 0) at = cpp.size();
+                    else at = cpp.find('\n') + 1;
+                }
+                while (at < cpp.size() && (cpp.compare(at, 10, "#include <") == 0 || (pchLibrary && cpp[at] == '\n'))) {
                     const size_t nl = cpp.find('\n', at);
                     if (nl == std::string::npos) break;
-                    hdr += cpp.substr(at, nl - at + 1);
+                    if (nl > at) hdr += cpp.substr(at, nl - at + 1);
                     at = nl + 1;
                 }
                 if (!hdr.empty()) {
                     const std::string hflags = targetFlags + " -x c++-header -Wno-unused-command-line-argument";
-                    const std::string probe = nexaCompileOnly(nexaBuildCompileCmd(cxx, hflags, "@", "@", o, buildDll, buildShared, buildWin, modules.hasDll(), noConsole, linkUser32, linkHttp, linkSockets, linkGfx, linkGfx3d, noExceptions, noRtti, debugBuild, linkInputs));
+                    const std::string probe = nexaCompileOnly(nexaBuildCompileCmd(cxx, hflags, "@", "@", o, buildDll, buildShared, buildWin, modules.hasDll(), noConsole, linkUser32, linkHttp, linkSockets, linkGfx, linkGfx3d, noExceptions, noRtti, debugBuild, noLinkInputs));
                     unsigned long long h = 1469598103934665603ULL;  // FNV-1a over what the PCH depends on
                     for (char c : probe + "\n" + hdr + "\n" + NEXAC_VERSION) { h ^= (unsigned char)c; h *= 1099511628211ULL; }
                     char name[32];
@@ -4589,7 +4608,7 @@ int main(int argc, char* argv[]) {
                         // Written beside the final name and moved into place, so a build running
                         // alongside never reads half a PCH.
                         const std::filesystem::path tmp = dir / (std::string(name) + "." + std::filesystem::path(cppPath).stem().string() + ".tmp");
-                        std::string pcmd = nexaCompileOnly(nexaBuildCompileCmd(cxx, hflags, hpath.string(), tmp.string(), o, buildDll, buildShared, buildWin, modules.hasDll(), noConsole, linkUser32, linkHttp, linkSockets, linkGfx, linkGfx3d, noExceptions, noRtti, debugBuild, linkInputs));
+                        std::string pcmd = nexaCompileOnly(nexaBuildCompileCmd(cxx, hflags, hpath.string(), tmp.string(), o, buildDll, buildShared, buildWin, modules.hasDll(), noConsole, linkUser32, linkHttp, linkSockets, linkGfx, linkGfx3d, noExceptions, noRtti, debugBuild, noLinkInputs));
                         if (std::getenv("NEXA_PCH_DEBUG")) {
                             std::cout << "[Nexa] PCH: " << pcmd << "\n";
                             std::cout.flush();

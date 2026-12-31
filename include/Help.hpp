@@ -144,6 +144,8 @@ OUTPUT
   --source <f.cpp>   emit the generated C++ and stop; never runs the compiler
   --dll              Windows .dll
   --shared           .so (Linux) / .dylib (macOS)
+  --export-own       a library exports the functions of its own files, not those
+                     of installed packages it includes. Smaller, and builds faster
   --static-lib       static archive: .a (Linux) / .lib (Windows)
                      aliases: --staticlib --lib
   --object, -c       an object file (.o), no link. A file with fn main()

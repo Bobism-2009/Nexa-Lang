@@ -244,6 +244,10 @@ public:
         : ast_(ast), modules_(modules), preserveNames_(preserveNames), buildDll_(buildDll), target_(target),
           lineDirectives_(lineDirectives), generatedCppPath_(generatedCppPath) {}
 
+    // --export-own: a library exports the functions of its own files only. An installed
+    // package's stay inside it, where the C++ compiler drops the ones nothing calls.
+    void setExportOwn(bool on) { exportOwn_ = on; }
+
     // Valid after transpile(): which C++ features the generated code actually uses.
     // Lets the build step drop exception/RTTI machinery when nothing needs it.
     const Modules::CppUsage& cppUsage() const { return cppUsage_; }
@@ -1464,7 +1468,7 @@ public:
                     } else {
                         retCpp = hasValRet ? "int" : "void";
                     }
-                    out << ((buildDll_ && !shapeSpecs && !dllWrapsErrors(fn)) ? "extern \"C\" NEXA_EXPORT " : "static ") << retCpp << " " << cppName << "(";
+                    out << ((buildDll_ && !shapeSpecs && !dllWrapsErrors(fn) && exports(fn)) ? "extern \"C\" NEXA_EXPORT " : "static ") << retCpp << " " << cppName << "(";
                     for (size_t i = 0; i < fn.paramNames.size(); i++) {
                         if (i > 0) out << ", ";
                         std::string nexaT = "int";
@@ -1589,7 +1593,7 @@ public:
                     voidFn = !hasValRet;
                     retCpp = hasValRet ? "int" : "void";
                 }
-                out << ((buildDll_ && !shapeSpecs && !dllWrapsErrors(fn)) ? "extern \"C\" NEXA_EXPORT " : "static ") << retCpp << " " << cppName << "(";
+                out << ((buildDll_ && !shapeSpecs && !dllWrapsErrors(fn) && exports(fn)) ? "extern \"C\" NEXA_EXPORT " : "static ") << retCpp << " " << cppName << "(";
                 std::map<std::string, std::string> varMap = globalVarMap;
                 int varIdx = 0;
                 std::vector<std::pair<std::string, std::string>> dllStringParams;
@@ -1651,7 +1655,7 @@ public:
                 varStructPop();
                 emitImplicitFnTail(out, fn, hasValRet);
                 out << "}\n\n";
-                if (!shapeSpecs && dllWrapsErrors(fn)) {
+                if (!shapeSpecs && dllWrapsErrors(fn) && exports(fn)) {
                     out << "extern \"C\" NEXA_EXPORT " << retCpp << " " << cppSafeName(fn.value) << "(";
                     std::string args;
                     for (size_t i = 0; i < fn.paramNames.size(); i++) {
@@ -2304,6 +2308,13 @@ private:
     bool hasForeignCode_ = false;  // a C/C++ header or inline C++: see kForeignTextRuntime
     int threadJobArgSeq_ = 0;  // names the argument values a thread job is started with
     bool buildDll_;
+    bool exportOwn_ = false;
+    bool exports(const AstNode& fn) const {
+        if (!exportOwn_) return true;
+        std::string from = fn.srcFile;
+        std::replace(from.begin(), from.end(), '\\', '/');
+        return from.find("/.nexa/packages/") == std::string::npos;
+    }
     CppTarget target_;
     // Debug builds map generated C++ back to the .nxa source with `#line` directives.
     // generatedCppPath_ is the name the snap-back directives use to leave that mapping again.
