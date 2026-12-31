@@ -86,6 +86,45 @@ else fail run "expected: hello nexa 20" "$out"; fi
 if out=$("$NEXAC" host.nxa --export-own -o no$EXE 2>&1); then fail exe "accepted for a program" "$out"
 else pass "refused for a program"; fi
 
+# What nothing names is not translated; what is named only in inline C++, as a value, or
+# by a function that is itself kept, is -- with every overload. A wrong name still gets
+# the message it gets without the option.
+cat > .nexa/packages/kit/deep.nxa <<'NXA'
+fn deep_c(n: int): int { return n + 1; }
+fn deep_b(n: int): int { return deep_c(n) + 1; }
+fn deep_a(n: int): int { return deep_b(n) + 1; }
+fn deep_a(s: string): int { return s.len(); }
+fn deep_inline(n: int): int { return n * 3; }
+fn deep_value(n: int): int { return n * 5; }
+fn deep_none(n: int): int { return n; }
+NXA
+cat > deep_use.nxa <<'NXA'
+#include <std/inline>
+#include <std/file>
+#include <kit/deep>
+fn deep_run(n: int) {
+    let r: int = 0;
+    inline_cpp! { r = deep__deep_inline(n); }
+    let f: fn(int): int = deep_value;
+    file.write("deep.txt", "" + deep_a(n) + " " + r + " " + f(n));
+}
+NXA
+if "$NEXAC" deep_use.nxa $LIBFLAG --export-own -p --source deep.cpp > deep.log 2>&1; then
+    if grep -q deep_none deep.cpp; then fail drop "an unused package function was translated"
+    else pass "an unused package function is not translated"; fi
+else fail drop "did not translate" "$(cat deep.log)"; fi
+loader deep deep_run > host3.nxa
+"$NEXAC" host3.nxa -o host3$EXE > host3.log 2>&1 || fail host3 "did not build" "$(cat host3.log)"
+"$NEXAC" deep_use.nxa $LIBFLAG --export-own -p -o deep.$EXT > deep.log 2>&1 || fail deep "did not build" "$(cat deep.log)"
+./host3$EXE > run.log 2>&1
+out=$(cat deep.txt 2>/dev/null)
+if [ "$out" = "8 15 25" ]; then pass "functions named in inline C++, as a value and by each other are kept"
+else fail deep "expected: 8 15 25" "$out"; fi
+printf '#include <kit/deep>\nfn bad(n: int): int { return deep_nome(n); }\n' > bad.nxa
+one=$("$NEXAC" bad.nxa $LIBFLAG --source bad.cpp 2>&1); two=$("$NEXAC" bad.nxa $LIBFLAG --export-own --source bad.cpp 2>&1)
+if [ "$one" = "$two" ] && echo "$two" | grep -q deep_nome; then pass "an unknown name gets the same message"
+else fail message "differs: $one" "$two"; fi
+
 # --link with a library: the precompiled header must not swallow the linked file,
 # and a build without one has to come out the same.
 cat > cpart.cpp <<'CPP'

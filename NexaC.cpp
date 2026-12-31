@@ -3867,18 +3867,26 @@ int main(int argc, char* argv[]) {
         auto transpiler = std::make_unique<nexa::Transpiler>(ast, modules, preserveNames || isLib || modules.hasInlineCpp(), isLib, cppTarget,
                                     debugBuild, absCppPath);  // library: preserve + export C names
         transpiler->setSizeT32(sizeT32);
-        transpiler->setExportOwn(exportOwn);
+        transpiler->setExportOwn(exportOwn, ast);
         // Name the source file the way parse errors do -- a transpile-stage
         // complaint is still about the program the user handed us.
         std::string cpp;
         try {
-            cpp = transpiler->transpile();
+            try {
+                cpp = transpiler->transpile();
+            } catch (const std::runtime_error&) {
+                if (!transpiler->restoreUncalled()) throw;
+                nexa::Transpiler whole(ast, modules, true, isLib, cppTarget, debugBuild, absCppPath);
+                whole.setSizeT32(sizeT32);
+                whole.transpile();
+                throw;
+            }
             if (transpiler->ownErrorsRejected()) {
                 transpiler = std::make_unique<nexa::Transpiler>(astForExceptions, modules,
                                     preserveNames || isLib || modules.hasInlineCpp(), isLib, cppTarget,
                                     debugBuild, absCppPath);
                 transpiler->setSizeT32(sizeT32);
-                transpiler->setExportOwn(exportOwn);
+                transpiler->setExportOwn(exportOwn, astForExceptions);
                 transpiler->setOwnErrors(false);
                 cpp = transpiler->transpile();
             }

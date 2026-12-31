@@ -10,6 +10,8 @@
 #include <sstream>
 #include <cstdio>
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
 #include <set>
 #include <functional>
 #include <vector>
@@ -245,8 +247,20 @@ public:
           lineDirectives_(lineDirectives), generatedCppPath_(generatedCppPath) {}
 
     // --export-own: a library exports the functions of its own files only. An installed
-    // package's stay inside it, where the C++ compiler drops the ones nothing calls.
-    void setExportOwn(bool on) { exportOwn_ = on; }
+    // package's stay inside it, and the ones nothing names are not translated at all.
+    // Those are taken out of the tree given (the one being transpiled) while it is.
+    void setExportOwn(bool on, std::vector<AstNode>& ast) {
+        exportOwn_ = on;
+        ownAst_ = on ? &ast : nullptr;
+    }
+    // Puts back what --export-own took out; true when there was anything. An error is
+    // worked out again on the whole tree, so its "did you mean" knows every function.
+    bool restoreUncalled() {
+        for (auto& d : uncalled_) std::swap((*ownAst_)[d.first], d.second);
+        const bool any = !uncalled_.empty();
+        uncalled_.clear();
+        return any;
+    }
 
     // Valid after transpile(): which C++ features the generated code actually uses.
     // Lets the build step drop exception/RTTI machinery when nothing needs it.
@@ -981,6 +995,9 @@ public:
             if (n.type == AstNode::Type::MatchArm) for (const AstNode& d : n.paramDefaults) checkNeedsContainers(d);
         };
         for (const AstNode& node : ast_) checkNeedsContainers(node);
+        // From here on only what is emitted counts. The headers above are still the whole
+        // program's: inline C++ may lean on one, and scripts of one package share a PCH.
+        if (exportOwn_) dropUncalled();
         if (needsString && moduleCppIncludes.find("#include <string>\n") == std::string::npos) out << "#include <string>\n";
         if (needsVector && moduleCppIncludes.find("#include <vector>\n") == std::string::npos) out << "#include <vector>\n";
         if (needsMap && moduleCppIncludes.find("#include <map>\n") == std::string::npos) out << "#include <map>\n";
@@ -2309,6 +2326,52 @@ private:
     int threadJobArgSeq_ = 0;  // names the argument values a thread job is started with
     bool buildDll_;
     bool exportOwn_ = false;
+    std::vector<AstNode>* ownAst_ = nullptr;
+    std::vector<std::pair<size_t, AstNode>> uncalled_;
+    // --export-own: a package's functions that nothing kept names. A name anywhere counts --
+    // in a call, a string, inline C++ -- so what is dropped cannot be missed; every
+    // overload of a name stays, and so does everything that is not a function.
+    void dropUncalled() {
+        std::unordered_map<std::string, std::vector<size_t>> byName;
+        std::vector<size_t> todo;
+        std::vector<char> keep(ast_.size(), 0);
+        auto want = [&](size_t i) { if (!keep[i]) { keep[i] = 1; todo.push_back(i); } };
+        for (size_t i = 0; i < ast_.size(); ++i) {
+            const AstNode& n = ast_[i];
+            if (n.type != AstNode::Type::Function || n.value == "__init__" || exports(n)) { want(i); continue; }
+            // kit.twice is named by its last part, and by its C++ name in inline C++.
+            byName[n.value.substr(n.value.rfind('.') + 1)].push_back(i);
+            byName[cppSafeName(n.value)].push_back(i);
+        }
+        std::string word;
+        auto names = [&](const std::string& text) {
+            for (size_t at = 0; at <= text.size(); ++at) {
+                const unsigned char c = at < text.size() ? (unsigned char)text[at] : 0;
+                if (std::isalnum(c) || c == '_' || c >= 0x80) { word += (char)c; continue; }
+                if (word.empty()) continue;
+                auto it = byName.find(word);
+                if (it != byName.end()) for (size_t i : it->second) want(i);
+                word.clear();
+            }
+        };
+        const std::function<void(const AstNode&)> visit = [&](const AstNode& n) {
+            for (const std::string* t : {&n.value, &n.initValue, &n.declType, &n.arraySize, &n.fnReturnType, &n.receiverType}) names(*t);
+            for (const auto* list : {&n.paramNames, &n.paramTypes, &n.typeParams, &n.typeParamBounds}) {
+                for (const std::string& t : *list) names(t);
+            }
+        };
+        while (!todo.empty()) {
+            const size_t i = todo.back();
+            todo.pop_back();
+            walkAstNode(ast_[i], visit);
+        }
+        for (size_t i = 0; i < ast_.size(); ++i) {
+            if (keep[i]) continue;
+            // An include already read: every pass skips it.
+            uncalled_.emplace_back(i, AstNode{AstNode::Type::Include, "", {}});
+            std::swap((*ownAst_)[i], uncalled_.back().second);
+        }
+    }
     bool exports(const AstNode& fn) const {
         if (!exportOwn_) return true;
         std::string from = fn.srcFile;
@@ -3118,6 +3181,7 @@ private:
         size_t minArgs = 0;  // required args (params before the first default)
     };
     std::vector<FnOverloadSlot> fnOverloadSlots_;
+    std::unordered_set<std::string> fnCppNames_;  // cppSafeName of every slot's name
     std::map<std::string, std::string> globalNexaDecl_;
     // Bare file-scope names belong to one file. A name with a dot is already
     // the included file's, so it is not listed here.
@@ -4967,10 +5031,7 @@ private:
             for (const auto& kv : visible) {
                 if (kv.second == c) return true;
             }
-            for (const auto& slot : fnOverloadSlots_) {
-                if (cppSafeName(slot.name) == c) return true;
-            }
-            return structCppNames_.count(c) > 0 || enumCppNames_.count(c) > 0;
+            return fnCppNames_.count(c) > 0 || structCppNames_.count(c) > 0 || enumCppNames_.count(c) > 0;
         };
         std::string c = base;
         for (int k = 2; taken(c); ++k) c = base + "_" + std::to_string(k);
@@ -6701,6 +6762,7 @@ private:
 
     void buildFnOverloadTableAndInitGlobalNexaDecl() {
         fnOverloadSlots_.clear();
+        fnCppNames_.clear();
         globalNexaDecl_.clear();
         fileScopeFile_.clear();
         // "Every executable must have exactly one fn main()" (SYNTAX/Core.txt). Without
@@ -6728,6 +6790,7 @@ private:
                 }
             }
             if (!n.isExtern && n.value.find('.') == std::string::npos) fileScopeFile_[n.value] = n.srcFile;
+            fnCppNames_.insert(cppSafeName(slot.name));
             fnOverloadSlots_.push_back(std::move(slot));
         }
         nexaDeclStack_.clear();
