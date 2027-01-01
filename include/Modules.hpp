@@ -1463,10 +1463,13 @@ static std::string __nexa_os_local_ip() {
             out += "#else\n";
             out += "  struct rusage ru; if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;\n";
             out += "#ifdef __APPLE__\n";
-            out += "  return (std::size_t)ru.ru_maxrss;\n";  // bytes on macOS
+            out += "  std::size_t top = (std::size_t)ru.ru_maxrss;\n";  // bytes on macOS
             out += "#else\n";
-            out += "  return (std::size_t)ru.ru_maxrss * 1024u;\n";  // KB elsewhere
+            out += "  std::size_t top = (std::size_t)ru.ru_maxrss * 1024u;\n";  // KB elsewhere
             out += "#endif\n";
+            // The kernel brings its peak up to date late: it can be below what is in use now.
+            out += "  std::size_t now = __nexa_os_used_mem();\n";
+            out += "  return top < now ? now : top;\n";
             out += "#endif\n";
             out += "}\n";
         }
